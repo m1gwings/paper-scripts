@@ -98,7 +98,7 @@ def open_single(args, *, directory, paper, name, source, pdf, reading, kitty, ma
     import fcntl
     from project_workspace import EDITOR_ID, activate, editor_record, register, runtime_directory, watch
     root = str(directory)
-    title = f'Editor — {name}'
+    title = 'Editor'
     files = [str(Path(f).expanduser().resolve()) for f in args.file]
     if reading and not files:
         files = [str(reading)]
@@ -176,7 +176,7 @@ def start_single(args, *, directory, paper, name, files, kitty, mark, reader_for
     import tempfile
     from project_workspace import EDITOR_ID, register, runtime_directory, watch
     root = str(directory)
-    title = f'Editor — {name}'
+    title = 'Editor'
     record = {'id': EDITOR_ID, 'root': '', 'name': 'Editor', 'single': True,
               'socket': str(runtime_directory() / (EDITOR_ID + '.sock')), 'created': time.time()}
     cosmic = 'COSMIC' in os.environ.get('XDG_CURRENT_DESKTOP', '').upper().split(':')
@@ -320,8 +320,10 @@ def post_open(directory, identifier, label, no_reader=False, *, phase=None, wind
             extra += ['--reader-title', reader['windowTitle']]
         if phase and reader and reader.get('desktopWindow'):
             extra += ['--reader-window', reader['desktopWindow']]
+        from project_workspace import EDITOR_ID
+        editor_title = 'Editor' if identifier == EDITOR_ID else f'Editor — {label}'
         result = subprocess.run([*command, '--project', str(directory), '--session', identifier,
-                                 '--editor-title', f'Editor — {label}',
+                                 '--editor-title', editor_title,
                                  *extra,
                                  *(['--no-reader'] if no_reader else [])],
                                 capture_output=True, text=True, timeout=20)

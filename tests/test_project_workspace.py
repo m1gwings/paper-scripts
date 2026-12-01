@@ -13,11 +13,9 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 SOURCE = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location('project_workspace', SOURCE / 'lib/project_workspace.py')
-WORKSPACE = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(WORKSPACE)
-# The CLI imports its sibling lazily; resolve it to the module the tests patch.
-sys.modules['project_workspace'] = WORKSPACE
+sys.path.insert(0, str(SOURCE / 'lib'))
+# The CLI imports its sibling lazily; share the one module object every test patches.
+import project_workspace as WORKSPACE  # noqa: E402
 spec = importlib.util.spec_from_file_location('workspace_editor_cli', SOURCE / 'lib/workspace_edit.py')
 EDITOR = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(EDITOR)

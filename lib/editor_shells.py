@@ -159,9 +159,9 @@ def start_shell(boss, tab, root, name):
     return open_pane(boss, tab, root, name, title='Shell', role='shell')
 
 
-def set_title(editor, name):
+def set_title(editor, name=''):
     from kitty.fast_data_types import set_os_window_title
-    set_os_window_title(editor.os_window_id, f'Editor — {name}' if name else 'Editor')
+    set_os_window_title(editor.os_window_id, 'Editor')
 
 
 def prepare(boss, root, name=''):

@@ -315,7 +315,7 @@ class KittyIntegrationTest(unittest.TestCase):
                    XDG_CACHE_HOME=str(root / 'cache'), KITTY_CONFIG_DIRECTORY=str(root / 'config'))
         (root / 'config').mkdir()
         command = [KITTY, '--listen-on', 'unix:' + self.socket, '-o', 'linux_display_server=x11',
-                   '--title', 'Editor — Alpha', '--session', '-']
+                   '--title', 'Editor', '--session', '-']
         for override in project_open.KITTY_OVERRIDES + project_open.SINGLE_KITTY_OVERRIDES:
             command += ['--override', override]
         self.kitty = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,

@@ -283,7 +283,7 @@ Path(os.environ['LAUNCH_LOG']).write_text(json.dumps({
         self.launch('--terminal')
         record = self.record()
         self.assertEqual(record['project_name'], 'CMABs with Ranking Feedback')
-        self.assertIn('Editor — CMABs with Ranking Feedback', record['args'])
+        self.assertEqual(record['args'][record['args'].index('--title') + 1], 'Editor')
         self.assertIn('new_tab Editor', record['session'])
         self.assertIn('micro +1:1 ' + shlex.quote(str(self.project / 'poster.tex')), record['session'])
         self.assertIn('new_tab Build', record['session'])
@@ -350,7 +350,7 @@ Path(os.environ['LAUNCH_LOG']).write_text(json.dumps({
 
     def desktop_fixture(self, reused=False):
         # Reused fixtures are per-project Editors of earlier releases.
-        title = 'Editor — Launch Fixture' + (' · Paper' if reused else '')
+        title = 'Editor — Launch Fixture · Paper' if reused else 'Editor'
         (self.project / '.paper').mkdir(exist_ok=True)
         (self.project / '.paper/config.json').write_text(json.dumps({
             'project_name': 'Launch Fixture', 'document_type': 'paper'}))

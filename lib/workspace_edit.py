@@ -200,9 +200,7 @@ def reveal_single(micro, *, focus):
         remote(record, 'kitten', '--match', 'id:' + pane, str(Path(__file__).with_name('kitty_reveal.py')))
     from desktop_launch import desktop, single_window
     from project_open import remembered_window
-    title = 'Editor — ' + json.loads(remote(record, 'kitten', str(Path(__file__).with_name('editor_shells.py')),
-                                            'status')).get('name', '')
-    window = remembered_window(single_window(title, remembered_window()))
+    window = remembered_window(single_window('Editor', remembered_window()))
     if not desktop('reveal', '--window', window).get('ok'):
         raise ValueError('The desktop could not reveal the Editor window.')
     if focus and not desktop('focus', '--window', window).get('ok'):
