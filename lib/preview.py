@@ -1,9 +1,36 @@
 """Unprivileged PDF build. This process must never receive publication secrets."""
 import json
+import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
+import sys
 import tex_environment
+
+# Ubuntu packages that LaTeX packages call through shell escape.
+SYSTEM_PACKAGES = {'svg': 'inkscape'}
+PACKAGE_USE = re.compile(r'\\(?:usepackage|RequirePackage)\s*(?:\[[^]]*\])?\s*\{([^}]*)\}')
+
+
+def system_packages(root='.'):
+    """Ubuntu packages the sources need beyond TeX, such as Inkscape for the svg package."""
+    needed = set()
+    for folder, directories, files in os.walk(root):
+        directories[:] = [d for d in directories if not d.startswith('.') and d not in tex_environment.IGNORED_SOURCE_DIRECTORIES]
+        for name in files:
+            if not name.endswith(('.tex', '.sty', '.cls')):
+                continue
+            try:
+                text = (Path(folder)/name).read_text(errors='replace')
+            except OSError:
+                continue
+            text = re.sub(r'(?<!\\)%.*', '', text)
+            for match in PACKAGE_USE.finditer(text):
+                for package in match.group(1).split(','):
+                    if package.strip() in SYSTEM_PACKAGES:
+                        needed.add(SYSTEM_PACKAGES[package.strip()])
+    return sorted(needed)
 
 
 def main():
@@ -46,4 +73,7 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    if sys.argv[1:] == ['--system-packages']:
+        print(' '.join(system_packages()))
+    else:
+        main()

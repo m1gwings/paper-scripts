@@ -3,9 +3,12 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import sys
 import unittest
 
 SCRIPT = Path(__file__).resolve().parents[1] / 'lib/preview.py'
+sys.path.insert(0, str(SCRIPT.parent))
+import preview
 
 
 class PreviewTest(unittest.TestCase):
@@ -33,3 +36,14 @@ class PreviewTest(unittest.TestCase):
             result = subprocess.run(['python3', str(SCRIPT)], cwd=root, capture_output=True, text=True)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn('relative .tex', result.stderr)
+
+    def test_svg_package_requests_inkscape(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'main.tex').write_text('\\documentclass{article}\n\\usepackage{svg-extract}\n% \\usepackage{svg}\n')
+            self.assertEqual(preview.system_packages(root), [])
+            (root / 'content').mkdir()
+            (root / 'content/preamble.tex').write_text('\\usepackage[inkscapelatex=false]{graphicx, svg}\n')
+            self.assertEqual(preview.system_packages(root), ['inkscape'])
+            result = subprocess.run(['python3', str(SCRIPT), '--system-packages'], cwd=root, capture_output=True, text=True)
+            self.assertEqual(result.stdout.strip(), 'inkscape', result.stderr)

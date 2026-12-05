@@ -88,7 +88,10 @@ of its newer packages. The 2026 profile resolves additional packages from actual
 log input paths and its immutable catalogue, including generated bitmap fonts.
 Frozen environments share a cache across projects; adding packages expands the
 same frozen tree rather than installing another copy. Both pdfLaTeX and XeLaTeX
-are verified against the projects that use them. Other compilers can use suitable
+are verified against the projects that use them. XeLaTeX finds the pinned tree's
+OpenType and TrueType fonts by name through a generated fontconfig file
+(`user-config/fontconfig/fonts.conf` in the tree), which keeps other system fonts
+but rejects distribution TeX font trees that could shadow the pinned ones. Other compilers can use suitable
 verified profiles; unknown images produce a warning instead of silently choosing
 a different annual release.
 
@@ -98,6 +101,8 @@ installs the Paper Scripts commands. `paper init --workflow-only` deploys the sh
 conservatively to existing projects; custom Actions workflows are preserved and
 must use the same installer/build declaration. The managed preview worker uses
 the selected compiler, root and Overleaf job name (`output`), then checks versions.
+It also installs the system tools that packages run through shell escape, such as
+Inkscape when a source loads the `svg` package.
 CI has no browser cookies or publication credentials in the build worker.
 
 The shared profiles install the packages identified from actual Overleaf logs,
