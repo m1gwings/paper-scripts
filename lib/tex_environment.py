@@ -33,17 +33,51 @@ def environment(path):
     return result
 
 
+IGNORED_SOURCE_DIRECTORIES = {'output', 'tasks', 'tools', 'references', 'experiments', 'data', 'node_modules', '.paper'}
+TIKZ_PREFIX_PATTERNS = (
+    re.compile(r'\\tikzexternalize\s*\[[^]]*?prefix\s*=\s*\{?([^,}\]\s]+)\}?', re.DOTALL),
+    re.compile(r'external/prefix\s*=\s*\{?([^,}\]\s]+)\}?', re.DOTALL),
+    re.compile(r'\\tikzsetexternalprefix\s*\{\s*([^}\s]+)\s*\}', re.DOTALL),
+)
+
+
+def source_directories(root='.'):
+    """Relative folders the compiler writes into: source folders and TikZ externalization folders."""
+    root = Path(root)
+    found = set()
+    for folder, directories, files in os.walk(root):
+        directories[:] = [name for name in directories if not name.startswith('.') and name not in IGNORED_SOURCE_DIRECTORIES]
+        relative = Path(folder).relative_to(root)
+        # Per-include .aux files and committed TikZ caches (.md5/.dpth) live next to sources.
+        if any(f.endswith(('.tex', '.sty', '.cls', '.bib', '.md5', '.dpth')) for f in files):
+            found.add(relative)
+        for name in files:
+            if not name.endswith(('.tex', '.sty', '.cls')):
+                continue
+            try:
+                text = (Path(folder)/name).read_text(errors='replace')
+            except OSError:
+                continue
+            if 'prefix' not in text:
+                continue
+            for pattern in TIKZ_PREFIX_PATTERNS:
+                for match in pattern.finditer(text):
+                    value = match.group(1).strip().strip('\'"')
+                    prefix = Path(value.rstrip('/\\')) if value.endswith(('/', '\\')) else Path(value).parent
+                    if not prefix.is_absolute() and '..' not in prefix.parts:
+                        found.add(prefix)
+    found.discard(Path('.'))
+    return found
+
+
 def prepare_auxiliary_tree(auxiliary):
-    # TeX writes per-include .aux files but does not create their parent folders.
-    # Mirror source directories as Overleaf's compilation setup does.
-    ignored = {'output', 'tasks', 'tools', 'references', 'experiments', 'data', 'node_modules', '.paper'}
-    for folder, directories, files in os.walk('.'):
-        directories[:] = [name for name in directories if not name.startswith('.') and name not in ignored]
-        if any(f.endswith(('.tex', '.sty', '.cls', '.bib')) for f in files):
-            target = auxiliary/Path(folder)
-            if not target.resolve().is_relative_to(Path.cwd().resolve()):
-                raise ValueError('Auxiliary source tree must remain inside the project')
-            target.mkdir(parents=True, exist_ok=True)
+    # TeX writes per-include .aux files and TikZ externalization .md5 files but
+    # does not create their parent folders. Mirror them as Overleaf does.
+    for folder in sorted(source_directories('.')):
+        target = auxiliary/folder
+        if not target.resolve().is_relative_to(Path.cwd().resolve()):
+            raise ValueError('Auxiliary source tree must remain inside the project')
+        target.mkdir(parents=True, exist_ok=True)
 
 
 def source_path(value):
