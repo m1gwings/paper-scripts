@@ -16,6 +16,8 @@ PROJECT='a'*24
 
 class OverleafBuildTest(unittest.TestCase):
     def setUp(self):
+        # These tests exercise local verification, which is disabled inside GitHub Actions.
+        self.enterContext(patch.dict(os.environ));os.environ.pop('GITHUB_ACTIONS',None)
         self.temporary=tempfile.TemporaryDirectory();self.addCleanup(self.temporary.cleanup)
         self.root=Path(self.temporary.name); previous=Path.cwd();os.chdir(self.root);self.addCleanup(os.chdir,previous)
         subprocess.run(['git','init','-q'],check=True)
