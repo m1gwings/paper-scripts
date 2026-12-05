@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from xml.sax.saxutils import escape
 
 MANIFEST = Path('.paper/tex_environment.json')
 COMPILERS = {'pdflatex': '-pdf', 'xelatex': '-xelatex', 'lualatex': '-lualatex', 'latex': '-pdfdvi'}
@@ -144,6 +145,35 @@ def configure_job_environment(env, source, auxiliary, config):
     return env
 
 
+def fontconfig_file(root):
+    """Let XeTeX find the pinned tree's fonts by name, as Overleaf's image does.
+
+    Other system fonts stay available; a distribution TeX tree's fonts are
+    rejected so they cannot shadow the pinned ones."""
+    fonts = root/'texmf-dist/fonts'
+    directories = [fonts/kind for kind in ('opentype', 'truetype') if (fonts/kind).is_dir()]
+    if not directories:
+        return None
+    path = root/'user-config/fontconfig/fonts.conf'
+    text = ('<?xml version="1.0"?>\n<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">\n<fontconfig>\n'
+            + ''.join(f'  <dir>{escape(str(d))}</dir>\n' for d in directories)
+            + f'  <cachedir>{escape(str(root/"user-var/fontconfig"))}</cachedir>\n'
+            + '  <selectfont><rejectfont>'
+            + ''.join(f'<glob>{prefix}*</glob>' for prefix in ('/usr/share/texmf/', '/usr/share/texlive/', '/usr/local/texlive/')
+                      if not str(root).startswith(prefix))
+            + '</rejectfont></selectfont>\n'
+            + '  <include ignore_missing="yes">/etc/fonts/fonts.conf</include>\n</fontconfig>\n')
+    try:
+        if not path.is_file() or path.read_text() != text:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.NamedTemporaryFile('w', dir=path.parent, delete=False) as handle:
+                handle.write(text)
+            os.replace(handle.name, path)
+    except OSError:
+        return path if path.is_file() else None
+    return path
+
+
 def build_environment():
     if not MANIFEST.exists():
         return None
@@ -154,6 +184,9 @@ def build_environment():
         raise ValueError('Pinned TeX toolchain missing; run paper tex install')
     env = dict(os.environ, PATH=str(binaries)+os.pathsep+os.environ.get('PATH', ''),
                TEXMFHOME=str(root/'texmf-home'), TEXMFVAR=str(root/'user-var'), TEXMFCONFIG=str(root/'user-config'))
+    fonts = fontconfig_file(root)
+    if fonts:
+        env['FONTCONFIG_FILE'] = str(fonts)
     # Do not inherit search paths that could silently shadow the pinned tree.
     for key in list(env):
         if key.startswith(('TEXINPUTS', 'BIBINPUTS', 'BSTINPUTS')) or key in ('TEXMFCNF', 'TEXMF', 'TEXMFLOCAL', 'TEXMFSYSVAR', 'TEXMFSYSCONFIG'):

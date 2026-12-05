@@ -77,6 +77,17 @@ class EnvironmentTest(unittest.TestCase):
         self.assertTrue((self.root/'output/visual/plots/cache').is_dir())
         self.assertTrue((self.root/'output/figures/committed').is_dir())
         self.assertFalse((self.root/'output/data').exists())
+    def test_fontconfig_exposes_pinned_fonts_first(self):
+        fonts = self.root/'tree/texmf-dist/fonts/opentype/public/lm'
+        fonts.mkdir(parents=True)
+        self.assertIsNone(tex.fontconfig_file(self.root/'empty'))
+        path = tex.fontconfig_file(self.root/'tree')
+        text = path.read_text()
+        self.assertIn('<dir>'+str(self.root/'tree/texmf-dist/fonts/opentype')+'</dir>', text)
+        self.assertIn('<glob>/usr/share/texmf/*</glob>', text)
+        self.assertIn('/etc/fonts/fonts.conf', text)
+        self.assertEqual(tex.fontconfig_file(self.root/'tree'), path)
+        self.assertEqual(path.read_text(), text)
     def test_missing_and_added_packages_are_drift(self):
         baseline = tex.environment(self.log)
         self.log.write_text(LOG.replace('Package: amsmath', 'Package: other'))
