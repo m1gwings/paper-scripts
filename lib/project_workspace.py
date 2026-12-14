@@ -333,6 +333,15 @@ def run(argv=None):
     focus.add_argument('--focus', action='store_false', dest='keep_focus', help='explicitly focus the new task pane')
     add.add_argument('--json', action='store_true')
     add.add_argument('command', nargs=argparse.REMAINDER, help='-- PROGRAM ARG ...; shell remains after exit')
+    original_error = parser.error
+
+    def suggest_on_error(message):
+        # "did you mean ...?" for a mistyped subcommand, importing the helper only then.
+        from cli_ui import suggesting_parser
+        parser.error = original_error
+        suggesting_parser(parser).error(message)
+
+    parser.error = suggest_on_error
     args = parser.parse_args(argv)
     if args.action in ('activate', 'close-project'):
         record = editor_record()
@@ -378,5 +387,7 @@ if __name__ == '__main__':
     try:
         sys.exit(run())
     except (OSError, ValueError, subprocess.SubprocessError) as error:
-        print(f'project-terminal: {error}', file=sys.stderr)
+        from cli_ui import ui  # Imported on failure only: these commands are latency-sensitive.
+        ui.prog = 'project-terminal'
+        ui.error(str(error))
         sys.exit(1)

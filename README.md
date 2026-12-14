@@ -111,6 +111,8 @@ To abandon the merge instead, run `git merge --abort`.
 
 Run `paper help` for the complete reference and `paper examples` for compact recipes.
 
+At a terminal, `paper` shows each workflow step as one line with its duration (Git's output appears only when a step fails, with the command to run next), follows cloud CI runs live, summarizes `paper status`, and reports LaTeX errors as `file:line`. Agents and pipes get the plain output; `WORKSPACE_UI=plain|human` forces either view. The shared presentation library `lib/cli_ui.py` is a byte-identical copy of `agents-config/terminal/cli_ui.py`.
+
 ### Lifecycle & remotes
 
 | Command | Description |
@@ -263,7 +265,7 @@ By default, `.paper/config.json` excludes tooling and private directories from O
 
 Paths are repository-relative without globs (`references/` is reading material; `references.bib` stays exported). Set both lists to `[]` for full-tree exports. Commits touching only excluded paths do not create Overleaf commits, and coauthor edits on Overleaf are imported only for manuscript paths.
 
-`paper status` reports manuscript sync against Overleaf separately from GitHub backup status (`--verbose` adds raw commit counts).
+`paper status` reports manuscript sync against Overleaf separately from GitHub backup status. At a terminal it prints a compact summary with the next command to run; non-terminal output and `--verbose` keep the full report (`--verbose` adds raw commit counts).
 
 ## Local workspaces
 

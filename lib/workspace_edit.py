@@ -382,5 +382,7 @@ if __name__ == '__main__':
     try:
         sys.exit(run())
     except (OSError, ValueError, subprocess.SubprocessError) as error:
-        print(f'workspace-edit: {error}', file=sys.stderr)
+        from cli_ui import ui  # Imported on failure only: these commands are latency-sensitive.
+        ui.prog = 'workspace-edit'
+        ui.error(str(error))
         sys.exit(1)

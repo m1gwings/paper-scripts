@@ -2,23 +2,80 @@
 set -euo pipefail
 
 PROGRAM="paper"
-SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+SELF="$(readlink -f "${BASH_SOURCE[0]}")"
+SCRIPT_DIR="$(cd "$(dirname "$SELF")" && pwd)"
+COMMANDS=(create init gitignore sync start commit backup publish abort clear-feature-branches
+    status doctor build watch view clean note notes tex open task configure-ci
+    configure-notifications notify notify-test examples help align-history)
 
 helper() {
     need python3
     python3 "$SCRIPT_DIR/lib/$1.py" "${@:2}"
 }
 
-die() { echo "$PROGRAM: $*" >&2; exit 1; }
+# People at a terminal get spinners, one line per step and readable errors
+# (lib/cli_ui.py decides); agents and pipes keep the plain output below.
+HUMAN_UI=""
+human() {
+    if [[ -z "$HUMAN_UI" ]]; then
+        HUMAN_UI=no
+        if [[ -t 2 || "${WORKSPACE_UI:-}" == [Hh][Uu][Mm][Aa][Nn] ]] && [[ -f "$SCRIPT_DIR/lib/paper_ui.py" ]] \
+            && command -v python3 >/dev/null 2>&1 \
+            && python3 "$SCRIPT_DIR/lib/cli_ui.py" human; then
+            HUMAN_UI=yes
+        fi
+    fi
+    [[ "$HUMAN_UI" == yes ]]
+}
+
+# die MESSAGE [HINT]: HINT names what to run next.
+die() {
+    if human; then
+        python3 "$SCRIPT_DIR/lib/cli_ui.py" fail --prog "$PROGRAM" ${2:+--hint "$2"} -- "$1" || true
+    else
+        echo "$PROGRAM: $1" >&2
+        [[ -z "${2:-}" ]] || echo "hint: $2" >&2
+    fi
+    exit 1
+}
+
+# step [--plain] [--git] LABEL COMMAND...: people see a spinner, then one ✓ line
+# with the duration and the command's output only if it fails. Agents get the
+# command's own output, preceded by LABEL with --plain. A shell function runs in
+# a fresh `paper __step`. --git steps that need credentials continue on the
+# terminal, so a prompt is never hidden.
+step() {
+    local plain="" interactive=""
+    while [[ "$1" == --* ]]; do
+        case "$1" in
+            --plain) plain=1 ;;
+            --git) interactive=--git ;;
+        esac
+        shift
+    done
+    local label="$1"
+    shift
+    if ! human; then
+        [[ -z "$plain" ]] || echo "$label"
+        "$@"
+        return
+    fi
+    if declare -F "$1" >/dev/null; then
+        set -- bash "$SELF" __step "$@"
+    fi
+    python3 "$SCRIPT_DIR/lib/paper_ui.py" step --label "$label" $interactive \
+        --rerun "paper $CMD" -- "$@"
+}
+
 need() { command -v "$1" >/dev/null 2>&1 || die "Required command '$1' is not installed."; }
-root() { git rev-parse --show-toplevel 2>/dev/null || die "Not inside a Git repository."; }
-branch() { git symbolic-ref --quiet --short HEAD 2>/dev/null || die "Detached HEAD; inspect 'git status'."; }
-remote_ok() { git remote get-url "$1" >/dev/null 2>&1 || die "Missing remote '$1'."; }
+root() { git rev-parse --show-toplevel 2>/dev/null || die "Not inside a Git repository." "cd into a paper repository, or open one with: paper open ALIAS"; }
+branch() { git symbolic-ref --quiet --short HEAD 2>/dev/null || die "Detached HEAD; inspect 'git status'." "git switch BRANCH"; }
+remote_ok() { git remote get-url "$1" >/dev/null 2>&1 || die "Missing remote '$1'." "git remote add $1 URL"; }
 
 clean() {
     if [[ -n "$(git status --porcelain)" ]]; then
         git status --short
-        die "Working tree is not clean. Commit or discard changes first."
+        die "Working tree is not clean. Commit or discard changes first." 'paper commit "message"'
     fi
 }
 
@@ -30,11 +87,8 @@ no_git_operation() {
         || -f "$d/MERGE_HEAD" || -f "$d/CHERRY_PICK_HEAD" \
         || -f "$d/REVERT_HEAD" ]]; then
 
-        die "A Git operation is already in progress.
-Run 'git status'.
-
-To abandon a rebase:
-    git rebase --abort"
+        die "A Git operation is already in progress. Run 'git status'." \
+            "finish it, or abandon it with: git merge --abort (or git rebase --abort)"
     fi
 }
 
@@ -64,16 +118,14 @@ base_branch() {
         return
     }
 
-    die "Cannot determine Overleaf's default branch.
-
-Try:
-    git fetch overleaf
-    git remote set-head overleaf -a"
+    die "Cannot determine Overleaf's default branch." \
+        "git fetch overleaf && git remote set-head overleaf -a"
 }
 
 require_base() {
     git show-ref --verify --quiet "refs/heads/$BASE" \
-        || die "Overleaf base branch is '$BASE', but no local '$BASE' exists."
+        || die "Overleaf base branch is '$BASE', but no local '$BASE' exists." \
+            "git fetch overleaf && git branch $BASE overleaf/$BASE"
 }
 
 # Keep a content synchronization base independently of the two commit histories.
@@ -145,12 +197,7 @@ sync_collaborative_base() {
         helper cloud sync
         no_git_operation
         clean
-        git fetch --prune github
-        if ! git show-ref --verify --quiet "refs/heads/$BASE"; then
-            git branch "$BASE" "refs/remotes/github/$BASE"
-        fi
-        git switch "$BASE"
-        git merge --no-edit "refs/remotes/github/$BASE"
+        step --git "Update '$BASE' from GitHub" update_base_from_github
         return
     fi
     git fetch --prune github
@@ -202,6 +249,44 @@ sync_collaborative_base() {
         else
             git merge --no-edit "$remote"
         fi
+    fi
+}
+
+# Run as one step: the whole local reconciliation of the base branch.
+sync_base_step() {
+    if [[ "$EXECUTION" == cloud ]]; then
+        sync_collaborative_base
+    else
+        step --git "Update '$BASE' from GitHub and Overleaf" sync_collaborative_base
+    fi
+}
+
+update_base_from_github() {
+    git fetch --prune github
+    if ! git show-ref --verify --quiet "refs/heads/$BASE"; then
+        git branch "$BASE" "refs/remotes/github/$BASE"
+    fi
+    git switch "$BASE"
+    git merge --no-edit "refs/remotes/github/$BASE"
+}
+
+reconcile_feature() {
+    local work="$1" work_oid="$2"
+    git switch "$work"
+    [[ -z "$work_oid" ]] || git merge --no-edit "$work_oid"
+    git merge --no-edit "$BASE"
+}
+
+fast_forward_base() {
+    git switch "$BASE"
+    git merge --ff-only "$1"
+}
+
+refresh_overleaf() {
+    if human; then
+        python3 "$SCRIPT_DIR/lib/paper_ui.py" overleaf-refresh || true
+    else
+        helper overleaf_build refresh --install || echo "Warning: Overleaf verification is unavailable; local builds remain usable." >&2
     fi
 }
 
@@ -841,6 +926,14 @@ EXAMPLES
 CMD="${1:-help}"
 [[ $# -gt 0 ]] && shift
 
+if [[ "$CMD" != __step && "$CMD" != -h && "$CMD" != --help && " ${COMMANDS[*]} " != *" $CMD "* ]]; then
+    SUGGESTION="$(python3 "$SCRIPT_DIR/lib/cli_ui.py" suggest -- "$CMD" "${COMMANDS[@]}" 2>/dev/null || true)"
+    if [[ -n "$SUGGESTION" ]]; then
+        die "Unknown command '$CMD'; did you mean '$SUGGESTION'?" "paper help lists every command"
+    fi
+    die "Unknown command '$CMD'." "paper help (or paper examples)"
+fi
+
 case "$CMD" in
     create)
         exec bash "$SCRIPT_DIR/lib/create.sh" "$@"
@@ -857,8 +950,8 @@ case "$CMD" in
         ;;
 
     align-history)
-        die "History alignment has been retired: GitHub and Overleaf intentionally keep different trees and histories.
-Use 'paper sync' to reconcile manuscript changes and 'paper publish' to publish them."
+        die "History alignment has been retired: GitHub and Overleaf intentionally keep different trees and histories." \
+            "paper sync reconciles manuscript changes; paper publish publishes them"
         ;;
 
     open)
@@ -1016,8 +1109,17 @@ fi
 
 case "$CMD" in
 
+    __step)
+        # Internal: run one workflow function for `step`, after the same setup.
+        declare -F "${1:-}" >/dev/null || die "Unknown step '${1:-}'."
+        "$@"
+        ;;
+
     status)
         [[ $# -eq 0 || ( $# -eq 1 && "$1" == --verbose ) ]] || die "Usage: paper status [--verbose]"
+        if [[ $# -eq 0 && -t 1 ]] && human; then
+            exec python3 "$SCRIPT_DIR/lib/paper_ui.py" status --base "$BASE" --execution "$EXECUTION"
+        fi
         echo "Repository: $(pwd)"
         echo "Base branch: $BASE"
         echo "Current branch: $(branch)"
@@ -1044,11 +1146,12 @@ case "$CMD" in
         clean
 
         [[ "$(branch)" == "$BASE" ]] \
-            || die "Run 'paper sync' from '$BASE', not '$(branch)'."
+            || die "Run 'paper sync' from '$BASE', not '$(branch)'." \
+                "git switch $BASE (paper publish publishes '$(branch)')"
 
-        sync_collaborative_base
+        sync_base_step
 
-        helper overleaf_build refresh --install || echo "Warning: Overleaf verification is unavailable; local builds remain usable." >&2
+        refresh_overleaf
 
         echo "Synchronized '$BASE' with GitHub and Overleaf."
         if [[ "$EXECUTION" == cloud ]]; then
@@ -1080,7 +1183,7 @@ case "$CMD" in
 
         B="$(branch)"
 
-        git push -u github "$B:refs/heads/$B"
+        step --git "Back up '$B' to GitHub" git push -u github "$B:refs/heads/$B"
 
         echo "Backed up '$B' to GitHub."
         echo "Overleaf was not modified."
@@ -1092,7 +1195,7 @@ case "$CMD" in
         branch >/dev/null
 
         [[ $# -eq 1 ]] \
-            || die "Usage: paper start BRANCH_NAME"
+            || die "Usage: paper start BRANCH_NAME" "paper help"
 
         NEW="$1"
 
@@ -1103,16 +1206,17 @@ case "$CMD" in
             || die "'$NEW' is the base branch."
 
         ! git show-ref --verify --quiet "refs/heads/$NEW" \
-            || die "Local branch '$NEW' already exists."
+            || die "Local branch '$NEW' already exists." "git switch $NEW"
 
         REMOTE_HEADS="$(git ls-remote --heads github "refs/heads/$NEW")" \
-            || die "Could not check GitHub branches."
-        [[ -z "$REMOTE_HEADS" ]] || die "GitHub branch '$NEW' already exists."
+            || die "Could not check GitHub branches." "git ls-remote github shows the error"
+        [[ -z "$REMOTE_HEADS" ]] || die "GitHub branch '$NEW' already exists." \
+            "pick another name, or continue it with: git switch -c $NEW github/$NEW"
 
-        sync_collaborative_base
+        sync_base_step
 
         git switch -c "$NEW"
-        git push -u github "$NEW"
+        step --git "Back up '$NEW' to GitHub" git push -u github "$NEW"
 
         echo "Started '$NEW'."
         echo "Overleaf was not modified."
@@ -1126,66 +1230,52 @@ case "$CMD" in
         B="$(branch)"
         if [[ "$EXECUTION" == cloud ]]; then
             SHA="$(git rev-parse HEAD)"
-            git push -u github "$B:refs/heads/$B"
+            step --git "Back up '$B' to GitHub" git push -u github "$B:refs/heads/$B"
             helper cloud publish --branch "$B" --sha "$SHA"
             echo "CI publication succeeded. Updating this checkout."
             clean
             [[ "$(git rev-parse HEAD)" == "$SHA" && "$(branch)" == "$B" ]] \
                 || die "Local work changed while CI ran; use paper sync from the base to update."
-            git fetch --prune github
-            if ! git show-ref --verify --quiet "refs/heads/$BASE"; then
-                git branch "$BASE" "refs/remotes/github/$BASE"
-            fi
-            git switch "$BASE"
-            git merge --no-edit "refs/remotes/github/$BASE"
+            step --git "Update '$BASE' from GitHub" update_base_from_github
             if [[ "$B" != "$BASE" ]]; then
                 git update-ref "refs/heads/$B" "refs/remotes/github/$B" "$SHA"
             fi
-            helper overleaf_build refresh --install || echo "Warning: Overleaf verification is unavailable; local builds remain usable." >&2
+            refresh_overleaf
             echo "Published successfully. Current branch: $BASE. Feature branches were kept."
             exit 0
         fi
 
         if [[ "$B" == "$BASE" ]]; then
 
-            sync_collaborative_base
-            push_base_backup
-            publish_overleaf
+            step --git "Update '$BASE' from GitHub and Overleaf" sync_collaborative_base
+            step --git "Back up '$BASE' to GitHub" push_base_backup
+            step --git "Publish '$BASE' to Overleaf" publish_overleaf
 
             echo "Published '$BASE' to GitHub and Overleaf."
 
         else
             WORK="$B"
 
-            echo "1/6 Update '$BASE' from GitHub and Overleaf"
-            sync_collaborative_base
+            step --plain --git "1/6 Update '$BASE' from GitHub and Overleaf" sync_collaborative_base
 
             WORK_OID="$(git rev-parse --verify "refs/remotes/github/$WORK" 2>/dev/null || true)"
-            echo "2/6 Reconcile '$WORK' onto '$BASE'"
-            git switch "$WORK"
-            [[ -z "$WORK_OID" ]] || git merge --no-edit "$WORK_OID"
-            git merge --no-edit "$BASE"
+            step --plain "2/6 Reconcile '$WORK' onto '$BASE'" reconcile_feature "$WORK" "$WORK_OID"
 
             verify_ci_tree "$WORK"
-            echo "3/6 Back up '$WORK' to GitHub"
-            git push -u github "$WORK:refs/heads/$WORK"
+            step --plain --git "3/6 Back up '$WORK' to GitHub" git push -u github "$WORK:refs/heads/$WORK"
 
-            echo "4/6 Fast-forward '$BASE'"
-            git switch "$BASE"
-            git merge --ff-only "$WORK"
+            step --plain "4/6 Fast-forward '$BASE'" fast_forward_base "$WORK"
 
-            echo "5/6 Back up '$BASE' to GitHub"
-            push_base_backup
+            step --plain --git "5/6 Back up '$BASE' to GitHub" push_base_backup
 
-            echo "6/6 Publish '$BASE' to Overleaf"
-            publish_overleaf
+            step --plain --git "6/6 Publish '$BASE' to Overleaf" publish_overleaf
 
             echo
             echo "Published successfully."
             echo "Current branch: $BASE"
             echo "Feature '$WORK' was kept."
         fi
-        helper overleaf_build refresh --install || echo "Warning: Overleaf verification is unavailable; local builds remain usable." >&2
+        refresh_overleaf
         ;;
 
     abort)
@@ -1215,7 +1305,7 @@ case "$CMD" in
         git switch "$BASE"
 
         if git ls-remote --exit-code --heads github "$B" >/dev/null 2>&1; then
-            git push github --delete "$B"
+            step --git "Delete '$B' from GitHub" git push github --delete "$B"
         fi
 
         git branch -D "$B"
@@ -1297,7 +1387,6 @@ case "$CMD" in
         ;;
 
     *)
-        die "Unknown command '$CMD'.
-Run 'paper help' or 'paper examples'."
+        die "Unknown command '$CMD'." "paper help (or paper examples)"
         ;;
 esac

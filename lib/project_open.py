@@ -737,5 +737,7 @@ if __name__ == '__main__':
     try:
         sys.exit(run())
     except (OSError, ValueError) as error:
-        print(f'project-open: {error}', file=sys.stderr)
+        from cli_ui import ui  # Imported on failure only: these commands are latency-sensitive.
+        ui.prog = 'project-open'
+        ui.error(str(error))
         sys.exit(1)

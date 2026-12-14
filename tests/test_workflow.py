@@ -13,7 +13,7 @@ class WorkflowTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory(prefix='paper workflow ')
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
-        self.env = dict(os.environ, GIT_CONFIG_GLOBAL='/dev/null',
+        self.env = dict(os.environ, WORKSPACE_UI='plain', GIT_CONFIG_GLOBAL='/dev/null',
                         GIT_CONFIG_NOSYSTEM='1', GIT_TERMINAL_PROMPT='0',
                         GIT_AUTHOR_NAME='Test', GIT_AUTHOR_EMAIL='test@example.invalid',
                         GIT_COMMITTER_NAME='Test', GIT_COMMITTER_EMAIL='test@example.invalid')

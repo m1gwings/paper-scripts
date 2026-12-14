@@ -1,5 +1,6 @@
 """Canonical local PDF builds and continuous preview, independent of an IDE."""
 import argparse
+import collections
 from contextlib import ExitStack
 import json
 import hashlib
@@ -14,8 +15,70 @@ import sys
 from viewer import open_pdf
 import tex_environment
 import overleaf_build
+from cli_ui import Live, ui
 
 _DEPENDENCIES = {}
+RUN_RULE = re.compile(r"Run number (\d+) of rule '([^' ]+)")
+OPENED_FILE = re.compile(r'\(((?:\./)?[^\s()/][^\s()]*\.(?:tex|bib|bbl|sty|cls))')  # project files only
+LOG_ERROR = re.compile(r'^(.+?\.\w+):(\d+): (.+)$')
+
+
+def log_errors(log, limit=5):
+    """TeX errors as `file:line: message` (with the source excerpt), first ones first."""
+    try:
+        lines = log.read_text(errors='replace').splitlines()
+    except OSError:
+        return []
+    found = []
+    for index, line in enumerate(lines):
+        match = LOG_ERROR.match(line)
+        if match and not match[1].startswith('/') and 'Fatal error occurred' not in match[3]:
+            found.append(f'{match[1].removeprefix("./")}:{match[2]}: {match[3]}')
+            context = next((c for c in lines[index + 1:index + 8] if c.startswith('l.')), None)
+            if context:
+                found.append('  ' + context)
+        elif line.startswith('! ') and not any(e.endswith(line[2:]) for e in found):
+            found.append(line[2:])
+        if len(found) >= 2 * limit:
+            break
+    return found
+
+
+def latexmk_live(command, env, fds, source, log):
+    """latexmk behind a spinner naming its pass and current file (people only).
+    A failure shows the TeX errors with file:line instead of the transcript."""
+    label = ('Clean ' if '-C' in command else 'Build ') + str(source)
+    tail = collections.deque(maxlen=15)
+    phase = current = ''
+    process = None
+    live = Live(ui, label).start()
+    try:
+        process = subprocess.Popen(command, env=env, pass_fds=fds, stdin=subprocess.DEVNULL,
+                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        for raw in process.stdout:
+            text = raw.decode(errors='replace').rstrip()
+            if not text:
+                continue
+            tail.append(text)
+            rule = RUN_RULE.search(text)
+            if rule:
+                phase = f'pass {rule[1]} · {rule[2]}'
+            for name in OPENED_FILE.findall(text):
+                current = name.removeprefix('./')
+            live.update(' · '.join(part for part in (phase, current) if part))
+        status = process.wait()
+    except BaseException as error:
+        if process and process.poll() is None:
+            process.terminate()
+            process.wait()
+        live.stop('stop' if isinstance(error, KeyboardInterrupt) else 'fail')
+        raise
+    if status:
+        live.fail_detail = log_errors(log) or list(tail)
+    live.stop('fail' if status else 'ok')
+    if status and log.is_file():
+        ui.say(f'  {ui.dim("log:")} {log}')
+    return status
 
 
 def is_valid_pdf(data):
@@ -222,7 +285,7 @@ def dependencies(source, out):
     return paths
 
 
-def compile_locked(command, out):
+def compile_locked(command, out, live=False):
     # All roots sharing an auxiliary directory may write the same include files.
     # Keep the descriptor in latexmk too, so an interrupted wrapper cannot release
     # the lock while its child is still writing output.
@@ -306,7 +369,11 @@ def compile_locked(command, out):
                     # latexmk does not invalidate old outputs for every engine /
                     # shell-mode change. Rebuild once, then retain its fast path.
                     active.insert(-1, '-g')
-            status = subprocess.run(active, env=env, pass_fds=tuple(inherited)).returncode
+            if live:
+                log = aux / ('output.log' if '-jobname=output' in active else source.stem + '.log')
+                status = latexmk_live(active, env, tuple(inherited), source, log)
+            else:
+                status = subprocess.run(active, env=env, pass_fds=tuple(inherited)).returncode
             if not clean and '-jobname=output' in active:
                 compiled_log = aux/'output.log'
                 if compiled_log.is_file():
@@ -668,7 +735,7 @@ def run(argv=None):
     command = make_command(source, aux, clean=(args.action == 'clean'))
     if args.watch:
         return watch(command, source, out)
-    status = compile_locked(command, out)
+    status = compile_locked(command, out, live=ui.human)
     if status or args.action == 'clean':
         if args.action == 'clean':
             clean_output_clutter(root)
