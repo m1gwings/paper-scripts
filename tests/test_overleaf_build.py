@@ -54,7 +54,7 @@ class OverleafBuildTest(unittest.TestCase):
         base_env=dict(os.environ,PAPER_OVERLEAF_AUTO='0')
         subprocess.run(['bash',str(SCRIPT),'build'],env=base_env,check=True,capture_output=True)
         baseline=tex.environment(self.root/'output/.latex/main.log');baseline['shell_escape']='enabled'
-        binaries=tex_environment.binaries_dir(self.root/'toolchain');binaries.mkdir(parents=True)
+        binaries=tex.binaries_dir(self.root/'toolchain');binaries.mkdir(parents=True)
         for name in ('latexmk','pdflatex'):(binaries/name).symlink_to(shutil.which(name))
         recipe=json.loads((SCRIPT.parent/'lib/texlive_2025.json').read_text())
         tex.MANIFEST.parent.mkdir(exist_ok=True)
@@ -74,7 +74,7 @@ class OverleafBuildTest(unittest.TestCase):
         subprocess.run(['bash',str(SCRIPT),'build'],env=env,check=True,capture_output=True)
         baseline=tex.environment(self.root/'output/.latex/main.log')
         recipe=json.loads((SCRIPT.parent/'lib/texlive_2025.json').read_text())
-        binaries=tex_environment.binaries_dir(self.root/'toolchain');binaries.mkdir(parents=True)
+        binaries=tex.binaries_dir(self.root/'toolchain');binaries.mkdir(parents=True)
         for name in ('latexmk','pdflatex'):(binaries/name).symlink_to(shutil.which(name))
         env['PAPER_TEXLIVE_ROOT']=str(self.root/'toolchain')
         tex.MANIFEST.parent.mkdir(exist_ok=True)
