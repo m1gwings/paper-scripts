@@ -111,7 +111,8 @@ class ProjectOpenTest(unittest.TestCase):
         self.assertIn('placement hook incomplete', result.stderr)
 
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory(prefix='paper editor ', ignore_cleanup_errors=True)
+        self.tmp = tempfile.TemporaryDirectory(
+            prefix='pe ', dir='/private/tmp' if Path('/private/tmp').is_dir() else None, ignore_cleanup_errors=True)
         self.addCleanup(self.tmp.cleanup)
         self.addCleanup(self.stop_watcher)
         self.root = Path(self.tmp.name)
