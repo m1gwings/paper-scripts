@@ -60,7 +60,26 @@ def open_log(path):
     return path.open('w' if large else 'a')
 
 
+def _darwin_process_info(pid):
+    try:
+        result = subprocess.run(['ps', '-o', 'state=,lstart=', '-p', str(pid)],
+                                capture_output=True, text=True, timeout=2, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if result.returncode != 0:
+        return None
+    line = result.stdout.strip()
+    if not line:
+        return None
+    parts = line.split(None, 1)
+    if len(parts) < 2:
+        return None
+    return parts[0], parts[1].strip()
+
+
 def process_fields(pid):
+    if sys.platform == 'darwin':
+        return _darwin_process_info(pid)
     try:
         return Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()
     except (OSError, IndexError):
@@ -69,7 +88,9 @@ def process_fields(pid):
 
 def process_start(pid):
     fields = process_fields(pid)
-    return fields[19] if fields else None
+    if fields is None:
+        return None
+    return fields[1] if sys.platform == 'darwin' else fields[19]
 
 
 def process_alive(pid, start):
@@ -83,6 +104,9 @@ def process_alive(pid, start):
     fields = process_fields(pid)
     if fields is None:
         return start is None
+    if sys.platform == 'darwin':
+        state, started = fields
+        return not state.startswith('Z') and (start is None or started == start)
     return fields[0] != 'Z' and (start is None or fields[19] == start)
 
 

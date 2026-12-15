@@ -356,7 +356,7 @@ def compile_locked(command, out, live=False):
                 is_main_overleaf = source == Path(config.get('main', 'main.tex'))
                 if is_main_overleaf:
                     env = tex_environment.configure_job_environment(env, source, aux, config)
-                active[0] = str(tex_environment.installation_root(config['recipe'])/'bin/x86_64-linux/latexmk')
+                active[0] = str(tex_environment.binaries_dir(tex_environment.installation_root(config['recipe']))/'latexmk')
                 active[1] = tex_environment.COMPILERS[config['compiler']]
                 if config.get('shell_escape') == 'enabled':
                     active.insert(-1, '-shell-escape')

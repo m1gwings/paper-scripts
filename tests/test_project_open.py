@@ -111,7 +111,8 @@ class ProjectOpenTest(unittest.TestCase):
         self.assertIn('placement hook incomplete', result.stderr)
 
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory(prefix='paper editor ')
+        self.tmp = tempfile.TemporaryDirectory(
+            prefix='pe ', dir='/private/tmp' if Path('/private/tmp').is_dir() else None, ignore_cleanup_errors=True)
         self.addCleanup(self.tmp.cleanup)
         self.addCleanup(self.stop_watcher)
         self.root = Path(self.tmp.name)
@@ -212,8 +213,9 @@ Path(os.environ['LAUNCH_LOG']).write_text(json.dumps({
     def test_generic_directory_and_workspace_contract(self):
         self.launch(str(self.project), generic=True, cwd=self.root)
         data = self.record()
-        self.assertIn('--start-as', data['args'])
-        self.assertEqual(data['args'][data['args'].index('--start-as') + 1], 'minimized')
+        if sys.platform != 'darwin':
+            self.assertIn('--start-as', data['args'])
+            self.assertEqual(data['args'][data['args'].index('--start-as') + 1], 'minimized')
         self.assertEqual(data['program'], 'kitty')
         self.assertEqual(data['cwd'], str(self.project))
         self.assertEqual(data['args'][data['args'].index('--directory') + 1], str(self.project))

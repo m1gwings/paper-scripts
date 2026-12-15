@@ -38,7 +38,7 @@ def main():
     pinned = tex_environment.load() if tex_environment.MANIFEST.exists() else None
     root = Path(pinned['main'] if pinned else config['root_tex'])
     env = tex_environment.build_environment() if pinned else None
-    latexmk = str(tex_environment.installation_root(pinned['recipe'])/'bin/x86_64-linux/latexmk') if pinned else 'latexmk'
+    latexmk = str(tex_environment.binaries_dir(tex_environment.installation_root(pinned['recipe']))/'latexmk') if pinned else 'latexmk'
     mode = tex_environment.COMPILERS[pinned['compiler']] if pinned else '-pdf'
     if root.is_absolute() or '..' in root.parts or str(root).startswith('-') or root.suffix != '.tex':
         raise SystemExit('root_tex must be a relative .tex path inside the repository.')

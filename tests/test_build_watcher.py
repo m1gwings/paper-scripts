@@ -74,6 +74,7 @@ class BuildWatcherTest(unittest.TestCase):
             self.watch('stop')
             self.wait(lambda: not (self.root / 'run/paper/watch.sock').exists(), 'watcher did not stop')
 
+    @unittest.skipUnless(shutil.which('latexmk') and shutil.which('pdflatex'), 'TeX unavailable')
     def test_one_daemon_builds_every_project_and_exits_with_the_last(self):
         first, second = self.project('first', 'First'), self.project('second', 'Second')
         self.assertIn('Watching', self.watch('register', first, '--client', 'editor'))
@@ -100,6 +101,7 @@ class BuildWatcherTest(unittest.TestCase):
         self.assertFalse(self.status()['running'])
         self.assertIn('exiting', self.daemon_log())
 
+    @unittest.skipUnless(shutil.which('latexmk') and shutil.which('pdflatex'), 'TeX unavailable')
     def test_saved_sources_rebuild_and_failures_stay_in_their_project(self):
         good, broken = self.project('good', 'Good'), self.project('broken', '\\undefinedmacro')
         self.watch('register', good)
@@ -116,6 +118,7 @@ class BuildWatcherTest(unittest.TestCase):
         self.wait(lambda: self.state(broken).get('state') == 'success', self.daemon_log)
         self.assertEqual(len(self.status()['projects']), 2)
 
+    @unittest.skipUnless(shutil.which('latexmk') and shutil.which('pdflatex'), 'TeX unavailable')
     def test_projects_build_concurrently_while_each_project_stays_serialized(self):
         slow = self.project('slow', 'Slow', rc='$pdflatex = "sleep 4; pdflatex %O %S";\n')
         quick = self.project('quick', 'Quick')
@@ -127,6 +130,7 @@ class BuildWatcherTest(unittest.TestCase):
         self.assertEqual(building[str(slow.resolve())], 'main.tex')
         self.assertEqual(self.state(slow).get('state'), 'building')
 
+    @unittest.skipUnless(shutil.which('latexmk') and shutil.which('pdflatex'), 'TeX unavailable')
     def test_clients_with_a_pid_unregister_when_their_process_exits(self):
         project = self.project('editor-owned')
         owner = subprocess.Popen(['sleep', '30'])
@@ -139,6 +143,7 @@ class BuildWatcherTest(unittest.TestCase):
         self.wait(lambda: not (self.root / 'run/paper/watch.sock').exists(), self.daemon_log, timeout=10)
         self.assertIn('Client exited: editor', self.daemon_log())
 
+    @unittest.skipUnless(shutil.which('latexmk') and shutil.which('pdflatex'), 'TeX unavailable')
     def test_existing_per_project_watcher_keeps_the_project_until_it_stops(self):
         project = self.project('legacy')
         (project / 'output/.latex').mkdir(parents=True)
@@ -161,6 +166,24 @@ class BuildWatcherTest(unittest.TestCase):
         self.assertIn('No watched projects', self.watch('status'))
         self.watch('unregister', plain)
 
+    def test_process_liveness_tracks_exit(self):
+        sys.path.insert(0, str(self.lib))
+        import build_watcher
+        child = subprocess.Popen(['sleep', '30'])
+        try:
+            start = build_watcher.process_start(child.pid)
+            self.assertIsNotNone(start)
+            self.assertTrue(build_watcher.process_alive(child.pid, start))
+            self.assertFalse(build_watcher.process_alive(child.pid, 'wrong-start'))
+            child.terminate()
+            child.wait(timeout=5)
+            self.assertFalse(build_watcher.process_alive(child.pid, start))
+        finally:
+            if child.poll() is None:
+                child.kill()
+                child.wait(timeout=5)
+
+    @unittest.skipUnless(shutil.which('latexmk') and shutil.which('pdflatex'), 'TeX unavailable')
     def test_rewritten_runtime_reloads_without_losing_registrations(self):
         runtime = self.root / 'runtime'
         shutil.copytree(SOURCE / 'lib', runtime, ignore=shutil.ignore_patterns('__pycache__'))

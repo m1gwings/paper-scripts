@@ -4,13 +4,15 @@ set -euo pipefail
 PROGRAM="paper"
 SELF="$(readlink -f "${BASH_SOURCE[0]}")"
 SCRIPT_DIR="$(cd "$(dirname "$SELF")" && pwd)"
+PYTHON="$HOME/.local/share/agents-workspace/python/bin/python"
+[[ -x "$PYTHON" ]] || PYTHON="python3"
 COMMANDS=(create init gitignore sync start commit backup publish abort clear-feature-branches
     status doctor build watch view clean note notes tex open task configure-ci
     configure-notifications notify notify-test examples help align-history)
 
 helper() {
-    need python3
-    python3 "$SCRIPT_DIR/lib/$1.py" "${@:2}"
+    need "$PYTHON"
+    "$PYTHON" "$SCRIPT_DIR/lib/$1.py" "${@:2}"
 }
 
 # People at a terminal get spinners, one line per step and readable errors
@@ -20,8 +22,8 @@ human() {
     if [[ -z "$HUMAN_UI" ]]; then
         HUMAN_UI=no
         if [[ -t 2 || "${WORKSPACE_UI:-}" == [Hh][Uu][Mm][Aa][Nn] ]] && [[ -f "$SCRIPT_DIR/lib/paper_ui.py" ]] \
-            && command -v python3 >/dev/null 2>&1 \
-            && python3 "$SCRIPT_DIR/lib/cli_ui.py" human; then
+            && command -v "$PYTHON" >/dev/null 2>&1 \
+            && "$PYTHON" "$SCRIPT_DIR/lib/cli_ui.py" human; then
             HUMAN_UI=yes
         fi
     fi
@@ -31,7 +33,7 @@ human() {
 # die MESSAGE [HINT]: HINT names what to run next.
 die() {
     if human; then
-        python3 "$SCRIPT_DIR/lib/cli_ui.py" fail --prog "$PROGRAM" ${2:+--hint "$2"} -- "$1" || true
+        "$PYTHON" "$SCRIPT_DIR/lib/cli_ui.py" fail --prog "$PROGRAM" ${2:+--hint "$2"} -- "$1" || true
     else
         echo "$PROGRAM: $1" >&2
         [[ -z "${2:-}" ]] || echo "hint: $2" >&2
@@ -63,7 +65,7 @@ step() {
     if declare -F "$1" >/dev/null; then
         set -- bash "$SELF" __step "$@"
     fi
-    python3 "$SCRIPT_DIR/lib/paper_ui.py" step --label "$label" $interactive \
+    "$PYTHON" "$SCRIPT_DIR/lib/paper_ui.py" step --label "$label" $interactive \
         --rerun "paper $CMD" -- "$@"
 }
 
@@ -284,7 +286,7 @@ fast_forward_base() {
 
 refresh_overleaf() {
     if human; then
-        python3 "$SCRIPT_DIR/lib/paper_ui.py" overleaf-refresh || true
+        "$PYTHON" "$SCRIPT_DIR/lib/paper_ui.py" overleaf-refresh || true
     else
         helper overleaf_build refresh --install || echo "Warning: Overleaf verification is unavailable; local builds remain usable." >&2
     fi
@@ -457,9 +459,9 @@ retire_task_queue() {
 }
 
 task_command() {
-    need python3
+    need "$PYTHON"
     # -c keeps stdin available for the deletion confirmation.
-    python3 -c "$(cat <<'TASKS_PY'
+    "$PYTHON" -c "$(cat <<'TASKS_PY'
 import datetime
 import os
 from pathlib import Path
@@ -927,7 +929,7 @@ CMD="${1:-help}"
 [[ $# -gt 0 ]] && shift
 
 if [[ "$CMD" != __step && "$CMD" != -h && "$CMD" != --help && " ${COMMANDS[*]} " != *" $CMD "* ]]; then
-    SUGGESTION="$(python3 "$SCRIPT_DIR/lib/cli_ui.py" suggest -- "$CMD" "${COMMANDS[@]}" 2>/dev/null || true)"
+    SUGGESTION="$("$PYTHON" "$SCRIPT_DIR/lib/cli_ui.py" suggest -- "$CMD" "${COMMANDS[@]}" 2>/dev/null || true)"
     if [[ -n "$SUGGESTION" ]]; then
         die "Unknown command '$CMD'; did you mean '$SUGGESTION'?" "paper help lists every command"
     fi
@@ -1118,7 +1120,7 @@ case "$CMD" in
     status)
         [[ $# -eq 0 || ( $# -eq 1 && "$1" == --verbose ) ]] || die "Usage: paper status [--verbose]"
         if [[ $# -eq 0 && -t 1 ]] && human; then
-            exec python3 "$SCRIPT_DIR/lib/paper_ui.py" status --base "$BASE" --execution "$EXECUTION"
+            exec "$PYTHON" "$SCRIPT_DIR/lib/paper_ui.py" status --base "$BASE" --execution "$EXECUTION"
         fi
         echo "Repository: $(pwd)"
         echo "Base branch: $BASE"

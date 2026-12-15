@@ -106,7 +106,7 @@ class EnvironmentTest(unittest.TestCase):
                 destination.write_bytes(b'catalogue')
         def execute(command, **kwargs):
             if command[0] == 'perl':
-                binaries = root/'bin/x86_64-linux'
+                binaries = tex.binaries_dir(root)
                 binaries.mkdir(parents=True)
                 (binaries/'tlmgr').touch()
         with patch.object(tex, 'load', return_value={'recipe': RECIPE}), patch.object(tex, 'installation_root', return_value=root), patch.object(tex_install, 'download', side_effect=download) as downloads, patch.object(tex_install.subprocess, 'run', side_effect=execute), patch.object(tex_install.subprocess, 'check_output', return_value=RECIPE['engine_version']+'\n'), patch.object(tex_install.platform, 'system', return_value='Linux'), patch.object(tex_install.platform, 'machine', return_value='x86_64'):

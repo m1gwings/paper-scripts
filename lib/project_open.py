@@ -180,13 +180,15 @@ def start_single(args, *, directory, paper, name, files, kitty, mark, reader_for
     record = {'id': EDITOR_ID, 'root': '', 'name': 'Editor', 'single': True,
               'socket': str(runtime_directory() / (EDITOR_ID + '.sock')), 'created': time.time()}
     cosmic = 'COSMIC' in os.environ.get('XDG_CURRENT_DESKTOP', '').upper().split(':')
-    staged = bool(reading) or not args.focus or cosmic
+    want_staged = bool(reading) or not args.focus or cosmic
     existing_windows = None
-    if staged:
+    if want_staged:
         from desktop_launch import snapshot
         existing_windows = snapshot()
+    staged = want_staged and (sys.platform != 'darwin' or existing_windows is not None)
+    class_flags = [] if sys.platform == 'darwin' else ['--class', 'workspace-editor', '--name', 'workspace-editor']
     command = [kitty, '--listen-on', 'unix:' + record['socket'], '--directory', root,
-               '--class', 'workspace-editor', '--name', 'workspace-editor', '--title', title, '--session', '-']
+               *class_flags, '--title', title, '--session', '-']
     if staged:
         command += ['--start-as', 'minimized']
         if cosmic:
@@ -480,7 +482,13 @@ def run(argv=None):
     if editor not in ('terminal', 'vscode'):
         parser.error('Editor must be terminal or vscode (check PAPER_EDITOR and paper.editor).')
 
-    kitty = os.environ.get('PROJECT_KITTY') or ('workspace-kitty' if shutil.which('workspace-kitty') else 'kitty')
+    kitty = os.environ.get('PROJECT_KITTY')
+    if not kitty and sys.platform == 'darwin':
+        editor_app_kitty = Path.home() / 'Applications/Editor.app/Contents/MacOS/kitty'
+        if editor_app_kitty.is_file() and os.access(editor_app_kitty, os.X_OK):
+            kitty = str(editor_app_kitty)
+    if not kitty:
+        kitty = 'workspace-kitty' if shutil.which('workspace-kitty') else 'kitty'
     required = (kitty, 'micro') if editor == 'terminal' else ('code',)
     for command in required:
         if not shutil.which(command):
@@ -620,15 +628,16 @@ def run(argv=None):
     cosmic = 'COSMIC' in os.environ.get('XDG_CURRENT_DESKTOP', '').upper().split(':')
     # On COSMIC, stage the window without activation so the placement hook can
     # move it to its intended monitor. Explicit activation happens last.
-    staged = bool(reading) or not args.focus or cosmic
-    if staged:
+    want_staged = bool(reading) or not args.focus or cosmic
+    if want_staged:
         from desktop_launch import snapshot as desktop_snapshot, wait_new as desktop_wait, present as desktop_present
         existing_windows = desktop_snapshot()
     else:
         existing_windows = None
+    staged = want_staged and (sys.platform != 'darwin' or existing_windows is not None)
+    class_flags = [] if sys.platform == 'darwin' else ['--class', 'workspace-editor', '--name', 'workspace-editor']
     command = [kitty, '--listen-on', 'unix:' + workspace['socket'], '--directory', str(directory),
-               '--class', 'workspace-editor', '--name', 'workspace-editor',
-               '--title', f'Editor — {label}', '--session', '-']
+               *class_flags, '--title', f'Editor — {label}', '--session', '-']
     if staged:
         command += ['--start-as', 'minimized']
         if cosmic:
