@@ -2,6 +2,7 @@
 # The four commands run from an immutable, tested release; this checkout is for
 # development only. Paper projects vendor their runtime from the live release.
 name = "paper-scripts"
+supported_platforms = ["linux", "darwin"]
 
 [check]
 unittest = "tests"

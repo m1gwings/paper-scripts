@@ -260,7 +260,7 @@ def refresh(install=False, fresh=False, helper=None):
             if project_config and project_config.get('root_tex') != metadata['main']:
                 write('.paper/config.json', dict(project_config, root_tex=metadata['main']))
             root = tex_environment.installation_root(recipe)
-            ready = bool(proof) and (root/'.paper-recipe.json').is_file() and (root/'bin/x86_64-linux'/metadata['compiler']).is_file()
+            ready = bool(proof) and (root/'.paper-recipe.json').is_file() and (tex_environment.binaries_dir(root)/metadata['compiler']).is_file()
             state = dict(version=1, project_id=project, checked_at=time.time(), last_success=time.time() if ready else read(STATUS).get('last_success'),
                          code='current' if ready else 'installation_pending', image=metadata['image'], compiler=metadata['compiler'],
                          main=metadata['main'], warning='' if ready else 'Overleaf environment captured; native toolchain restoration is pending.',

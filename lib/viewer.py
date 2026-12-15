@@ -7,8 +7,9 @@ import json
 
 
 def open_pdf(pdf, project=None, session=None, background=False, focus=False):
+    fallback = 'open' if os.uname().sysname == 'Darwin' else ('evince' if shutil.which('evince') else 'xdg-open')
     viewer = 'workspace-read' if Path(pdf).suffix.lower() == '.md' else os.environ.get('PAPER_PDF_VIEWER') or (
-        'workspace-read' if shutil.which('workspace-read') else 'evince' if shutil.which('evince') else 'xdg-open')
+        'workspace-read' if shutil.which('workspace-read') else fallback)
     if not shutil.which(viewer):
         raise ValueError(f"PDF viewer '{viewer}' is not installed.")
     command = [viewer]

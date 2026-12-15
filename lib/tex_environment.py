@@ -174,12 +174,20 @@ def fontconfig_file(root):
     return path
 
 
+def tex_arch():
+    return 'universal-darwin' if sys.platform == 'darwin' else 'x86_64-linux'
+
+
+def binaries_dir(root):
+    return Path(root) / 'bin' / tex_arch()
+
+
 def build_environment():
     if not MANIFEST.exists():
         return None
     config = load()
     root = installation_root(config['recipe'])
-    binaries = root/'bin/x86_64-linux'
+    binaries = binaries_dir(root)
     if not (binaries/config['compiler']).is_file() or not (binaries/'latexmk').is_file():
         raise ValueError('Pinned TeX toolchain missing; run paper tex install')
     env = dict(os.environ, PATH=str(binaries)+os.pathsep+os.environ.get('PATH', ''),

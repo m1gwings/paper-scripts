@@ -22,11 +22,13 @@ def download(url, destination, expected):
 
 
 def main(config=None):
+    import tex_environment
     from tex_environment import load, installation_root
     config = load()['recipe'] if config is None else config
     engine = config.get('engine_command', 'pdftex')
     root = installation_root(config)
-    binaries = root/'bin/x86_64-linux'
+    arch = tex_environment.tex_arch()
+    binaries = tex_environment.binaries_dir(root)
     if platform.system() != 'Linux' or platform.machine() != 'x86_64':
         raise SystemExit('This pinned restoration recipe supports Linux x86_64.')
     root.parent.mkdir(parents=True, exist_ok=True)
@@ -59,7 +61,7 @@ def main(config=None):
                              TEXMFCONFIG=root/'user-config')
                 profile.write_text('selected_scheme scheme-basic\n' +
                     ''.join(f'{key} {value}\n' for key, value in trees.items()) +
-                    'binary_x86_64-linux 1\ntlpdbopt_install_docfiles 0\n'
+                    f'binary_{arch} 1\ntlpdbopt_install_docfiles 0\n'
                     'tlpdbopt_install_srcfiles 0\ntlpdbopt_autobackup 0\ninstopt_adjustpath 0\n')
                 installer = next(scratch.glob('install-tl-*/install-tl'))
                 subprocess.run(['perl', str(installer), '--profile', str(profile),
@@ -77,9 +79,9 @@ def main(config=None):
                 subprocess.run([str(binaries/'tlmgr'), 'repository', 'set', repository+'#main',
                                 engine_repository+'#overleaf-engine'], check=True)
                 subprocess.run([str(binaries/'tlmgr'), 'pinning', 'add', 'overleaf-engine',
-                                engine+'.x86_64-linux'], check=True)
+                                engine+'.'+arch], check=True)
                 subprocess.run([str(binaries/'tlmgr'), 'install', '--reinstall',
-                                engine+'.x86_64-linux'], check=True)
+                                engine+'.'+arch], check=True)
                 env = os.environ.copy()
                 env['PATH'] = str(binaries)+os.pathsep+env.get('PATH', '')
                 subprocess.run([str(binaries/'fmtutil-sys'), '--byengine', engine], env=env, check=True)
