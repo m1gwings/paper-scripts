@@ -474,7 +474,7 @@ print(json.dumps({'root': '', 'id': '', 'label': '', 'registered': False}))
 ''')
         wp.chmod(0o755)
         output = self.launch('/nonexistent/notes.txt', cwd=self.root, ok=False)
-        self.assertIn('no matching project found', output)
+        self.assertIn("No project matches '/nonexistent/notes.txt'.", output)
         self.assertFalse(self.log.exists())
 
     def test_paper_open_hot_delegates_to_workspace_project(self):

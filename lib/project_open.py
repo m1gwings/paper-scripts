@@ -339,6 +339,12 @@ def post_open(directory, identifier, label, no_reader=False, *, phase=None, wind
         print(f'Project opened; post-open hook unavailable: {error}', file=sys.stderr)
 
 
+def fail(message, hint=None, details=None, code=2):
+    """An expected failure, printed the house way by cli_ui (loaded only now)."""
+    from cli_ui import Fail
+    raise Fail(message, hint=hint, details=details, code=code)
+
+
 def resolve_target(target, paper, parser):
     """Resolve an explicit directory path, fuzzy query/alias, or default directory."""
     touched = False
@@ -355,20 +361,23 @@ def resolve_target(target, paper, parser):
                     try:
                         info = json.loads(res.stdout)
                         if not info.get('resolved_path'):  # a path outside every project
-                            parser.error(f"Not a directory and no matching project found for '{target}'.")
+                            fail(f"No project matches '{target}'.", hint=f'{parser.prog} --list shows every project')
                         directory = Path(info['resolved_path'])
                         if not directory.is_dir():
-                            parser.error(f"Matched project path does not exist: {directory}")
+                            fail(f"Matched project path does not exist: {directory}",
+                                 hint='update its path in project-registry.yaml', code=1)
                         print(f"Matched {info['name']} ({directory})")
                         touched = True
-                    except Exception as e:
-                        parser.error(f"Error parsing workspace-project result: {e}")
+                    except (ValueError, KeyError, TypeError) as e:
+                        fail(f"Cannot read workspace-project's answer: {e}", code=1)
                 elif res.returncode == 2:
-                    parser.error(res.stderr.strip() or f"Ambiguous query '{target}'.")
+                    lines = res.stderr.strip().splitlines()
+                    fail((lines[0].rstrip(':') + '.') if lines else f"Ambiguous query '{target}'.",
+                         hint='pass the project ID or alias', details=[line.strip() for line in lines[1:]])
                 else:
-                    parser.error(f"Not a directory and no matching project found for '{target}'.")
+                    fail(f"No project matches '{target}'.", hint=f'{parser.prog} --list shows every project')
             else:
-                parser.error(f"Not a directory: {target}")
+                fail(f"Not a directory: {target}", hint='install agents-config for project names and aliases')
     else:
         if paper:
             directory = Path.cwd()
@@ -442,15 +451,13 @@ def run(argv=None):
         wp = shutil.which('workspace-project')
         if wp:
             return subprocess.run([wp, 'hot']).returncode
-        sys.stderr.write("workspace-project tool not found.\n")
-        return 1
+        fail('workspace-project is not installed.', hint='install agents-config (bootstrap.sh)', code=1)
 
     if args.list:
         wp = shutil.which('workspace-project')
         if wp:
             return subprocess.run([wp, 'list']).returncode
-        sys.stderr.write("workspace-project tool not found.\n")
-        return 1
+        fail('workspace-project is not installed.', hint='install agents-config (bootstrap.sh)', code=1)
 
     directory = resolve_target(args.directory, paper, parser)
     reading = None
@@ -745,8 +752,12 @@ def run(argv=None):
 if __name__ == '__main__':
     try:
         sys.exit(run())
-    except (OSError, ValueError) as error:
-        from cli_ui import ui  # Imported on failure only: these commands are latency-sensitive.
-        ui.prog = 'project-open'
-        ui.error(str(error))
-        sys.exit(1)
+    except (Exception, KeyboardInterrupt) as error:
+        from cli_ui import Fail, ui  # Imported on failure only: these commands are latency-sensitive.
+        if isinstance(error, (OSError, ValueError, subprocess.SubprocessError)) \
+                and not isinstance(error, BrokenPipeError):
+            error = Fail(str(error))
+
+        def reraise():
+            raise error
+        sys.exit(ui.main(reraise, 'paper open' if sys.argv[1:2] == ['--paper'] else 'project-open'))
