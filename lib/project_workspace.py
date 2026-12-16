@@ -386,8 +386,12 @@ def run(argv=None):
 if __name__ == '__main__':
     try:
         sys.exit(run())
-    except (OSError, ValueError, subprocess.SubprocessError) as error:
-        from cli_ui import ui  # Imported on failure only: these commands are latency-sensitive.
-        ui.prog = 'project-terminal'
-        ui.error(str(error))
-        sys.exit(1)
+    except (Exception, KeyboardInterrupt) as error:
+        from cli_ui import Fail, ui  # Imported on failure only: these commands are latency-sensitive.
+        if isinstance(error, (OSError, ValueError, subprocess.SubprocessError)) \
+                and not isinstance(error, BrokenPipeError):
+            error = Fail(str(error))
+
+        def reraise():
+            raise error
+        sys.exit(ui.main(reraise, 'project-terminal'))
