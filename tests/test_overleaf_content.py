@@ -165,6 +165,17 @@ class FilteredWorkflowTest(unittest.TestCase):
         self.paper('publish', ok=False)
         self.assertEqual(self.git('rev-parse', 'master', cwd=self.root / 'overleaf'), before)
 
+    def test_working_copy_policy_change_during_backup_cannot_publish_private_files(self):
+        self.enable()
+        self.commit(self.repo, 'main.tex', 'local revision\n')
+        before = self.git('rev-parse', 'master', cwd=self.root / 'overleaf')
+        hook = self.repo / '.git/hooks/pre-push'
+        hook.write_text('#!/bin/sh\n[ "$1" != github ] || echo "{}" >.paper/config.json\n')
+        hook.chmod(0o755)
+        self.paper('publish', ok=False, env=dict(self.env, WORKSPACE_UI='human'))
+        self.assertEqual(self.git('rev-parse', 'master', cwd=self.root / 'overleaf'), before)
+        self.assertEqual(self.remote_files(), ['main.tex'])
+
     def test_basename_cleanup_preserves_local_files_and_coauthor_imports(self):
         self.enable()
         for name in ('.gitkeep', 'figures/.gitkeep', 'figures/plot.tex'):

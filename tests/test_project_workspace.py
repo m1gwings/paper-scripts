@@ -162,6 +162,43 @@ class WorkspaceTest(unittest.TestCase):
             self.assertEqual(send.call_args.kwargs['expected_version'], 'a' * 64)
             self.assertFalse(send.call_args.kwargs['discard'])
 
+    def test_explicit_session_never_redirects_or_launches_a_replacement(self):
+        path = str(self.project / 'proof.tex')
+        args = ['save', path, '--project', str(self.project), '--expected-version', 'a' * 64]
+        for requested, available in [('editor', 'legacy'), ('gone', 'editor')]:
+            other = dict(project=str(self.project), session=available, protocol=3, files=[path],
+                         save_controls=True)
+            with self.subTest(session=requested), patch.object(EDITOR, 'live', return_value=[other]), \
+                    patch.object(EDITOR, 'send', return_value={'ok': True}) as send, \
+                    patch.dict(sys.modules, {'project_open': SimpleNamespace(run=self.fail)}), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                for action in (args, [path, '--project', str(self.project)]):
+                    with self.assertRaisesRegex(ValueError, 'session'):
+                        EDITOR.run([*action, '--session', requested])
+                send.assert_not_called()
+                # The inherited workspace is only a hint, unlike an explicit target.
+                with patch.dict(os.environ, PROJECT_WORKSPACE_ID=requested):
+                    self.assertEqual(EDITOR.run(args), 0)
+                self.assertIs(send.call_args.args[0], other)
+
+    def test_explicit_single_editor_beats_a_legacy_file_holder(self):
+        path = str(self.project / 'proof.tex')
+        single = dict(project=str(self.project), session='editor', protocol=3)
+        legacy = dict(single, session='legacy', files=[path])
+        with patch.object(EDITOR, 'live', return_value=[legacy, single]), \
+                patch.object(EDITOR, 'send', return_value={'ok': True}) as send, \
+                contextlib.redirect_stdout(io.StringIO()):
+            EDITOR.run(['read', path, '--project', str(self.project), '--session', 'editor'])
+            self.assertIs(send.call_args.args[0], single)
+
+    def test_explicit_show_project_rejects_missing_or_incompatible_sessions(self):
+        with patch.object(WORKSPACE, 'editor_record', return_value=None), \
+                patch.object(EDITOR, 'send') as send:
+            for requested in ('editor', 'other'):
+                with self.assertRaisesRegex(ValueError, 'session'):
+                    EDITOR.run(['show-project', str(self.project), '--session', requested])
+            send.assert_not_called()
+
     def test_terminal_toggle_retains_processes_and_restores_the_cached_split(self):
         tab = self.record['tabs'][0]
         tab.update(layout='fat', active_window=3, enabled_layouts=['fat:bias=74', 'stack'])

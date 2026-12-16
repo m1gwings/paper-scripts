@@ -13,6 +13,7 @@ import tempfile
 
 DEFAULT_EXCLUDES = ['.paper/', '.github/', '.codex/', '.agents/', '.vscode/', '.gitignore', 'AGENTS.md', 'tasks/', 'notes/', 'tools/', 'references/', 'README.md']
 DEFAULT_EXCLUDE_BASENAMES = ['.gitkeep']
+_WORKTREE = object()
 
 
 @dataclass(frozen=True)
@@ -24,10 +25,12 @@ class Exclusions:
         return bool(self.paths or self.basenames)
 
 
-def exclusions(value=None):
-    path = Path('.paper/config.json')
-    if value is None:
+def exclusions(value=_WORKTREE):
+    if value is _WORKTREE:
+        path = Path('.paper/config.json')
         value = json.loads(path.read_text()) if path.exists() else {}
+    if not isinstance(value, dict):
+        raise ValueError('.paper/config.json must be a JSON object.')
     names = value.get('overleaf_exclude_basenames', [])
     value = value.get('overleaf_exclude', [])
     if not isinstance(value, list) or any(
@@ -73,6 +76,18 @@ def project(ref, policy):
     return make_tree([e for e in entries(ref) if not excluded(e, policy)])
 
 
+def export_tree(source):
+    """Project the exact GitHub backup, including its committed exclusions."""
+    config = '.paper/config.json'
+    settings = {}
+    if git('ls-tree', '-z', source, '--', config):
+        settings = json.loads(git('cat-file', 'blob', f'{source}:{config}'))
+    policy = exclusions(settings)
+    if policy != exclusions():
+        raise ValueError('Overleaf exclusions changed during publication. Review .paper/config.json and retry.')
+    return project(source, policy)
+
+
 def imported_tree(source, remote, policy):
     # Remote owns manuscript paths; metadata is inherited from the merge base.
     # Thus remote deletions affect only manuscript paths and local metadata edits
@@ -83,9 +98,12 @@ def imported_tree(source, remote, policy):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('operation', choices=['tree', 'equal', 'import-tree', 'enabled', 'validate', 'status'])
+    parser.add_argument('operation', choices=['tree', 'export-tree', 'equal', 'import-tree', 'enabled', 'validate', 'status'])
     parser.add_argument('refs', nargs='*')
     args = parser.parse_args()
+    if args.operation == 'export-tree':
+        print(export_tree(args.refs[0]))
+        return 0
     policy = exclusions()
     if args.operation == 'validate':
         return 0

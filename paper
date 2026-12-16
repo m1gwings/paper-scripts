@@ -252,6 +252,13 @@ sync_collaborative_base() {
             git merge --no-edit "$remote"
         fi
     fi
+    if [[ $# -gt 0 ]]; then
+        # A terminal step runs in a child shell. Return the exact reconciled
+        # commits to this invocation, independently of later background fetches.
+        local source
+        source="$(git rev-parse --verify "refs/heads/$BASE")"
+        printf '%s %s\n' "$remote" "$source" > "$1"
+    fi
 }
 
 # Run as one step: the whole local reconciliation of the base branch.
@@ -273,10 +280,10 @@ update_base_from_github() {
 }
 
 reconcile_feature() {
-    local work="$1" work_oid="$2"
+    local work="$1" work_oid="$2" base_oid="$3"
     git switch "$work"
     [[ -z "$work_oid" ]] || git merge --no-edit "$work_oid"
-    git merge --no-edit "$BASE"
+    git merge --no-edit "$base_oid"
 }
 
 fast_forward_base() {
@@ -299,33 +306,49 @@ verify_ci_tree() {
     fi
 }
 
-push_base_backup() {
-    verify_ci_tree "$BASE"
-    git push -u github "$BASE:refs/heads/$BASE"
+require_tip() {
+    [[ "$(git rev-parse --verify "refs/heads/$1")" == "$2" ]] \
+        || die "Local branch '$1' changed during publication." "review git status and rerun paper publish"
 }
 
+push_backup() {
+    local name="$1" source="$2"
+    require_tip "$name" "$source"
+    verify_ci_tree "$source"
+    git push github "$source:refs/heads/$name"
+    require_tip "$name" "$source"
+    # Pushing by object ID requires setting the upstream separately.
+    git branch --set-upstream-to="github/$name" "$name"
+}
 
 publish_overleaf() {
-    local remote tree candidate
-    remote="$(git rev-parse "refs/remotes/overleaf/$BASE")"
-    tree="$(helper overleaf_content tree "$BASE")"
+    local remote="$1" source="$2" tree candidate tip
+    require_tip "$BASE" "$source"
+    [[ "$(git rev-parse --verify "refs/remotes/overleaf/$BASE")" == "$remote" ]] \
+        || die "Overleaf changed during publication." "rerun paper publish to merge the new changes"
+    tree="$(helper overleaf_content export-tree "$source")"
     if [[ "$tree" == "$(git rev-parse "$remote^{tree}")" ]]; then
-        record_sync_base "$(git rev-parse "$BASE")" "$remote"
+        # No push means no server-side fast-forward check. Verify the tip before
+        # reporting success even if nobody fetched after reconciliation.
+        tip="$(git ls-remote --exit-code overleaf "refs/heads/$BASE")"
+        [[ "$tip" == "$remote"$'\t'"refs/heads/$BASE" ]] \
+            || die "Overleaf changed during publication." "rerun paper publish to merge the new changes"
+        record_sync_base "$source" "$remote"
         echo "Overleaf content is already up to date."
         return
     fi
-    if [[ "$tree" == "$(git rev-parse "$BASE^{tree}")" ]] \
-        && git merge-base --is-ancestor "$remote" "$BASE" \
-        && [[ -z "$(git rev-list --merges "$remote..$BASE")" ]]; then
-        candidate="$BASE"
+    if [[ "$tree" == "$(git rev-parse "$source^{tree}")" ]] \
+        && git merge-base --is-ancestor "$remote" "$source" \
+        && [[ -z "$(git rev-list --merges "$remote..$source")" ]]; then
+        candidate="$source"
     else
         # Keep Overleaf linear while retaining the full history on GitHub.
         # This commit's tree is exactly the verified manuscript, not a reset.
         candidate="$(printf 'Publish %s content to Overleaf\n\nPaper-source: %s\n' \
-            "$BASE" "$(git rev-parse "$BASE")" | git commit-tree "$tree" -p "$remote")"
+            "$BASE" "$source" | git commit-tree "$tree" -p "$remote")"
     fi
     git push overleaf "$candidate:refs/heads/$BASE"
-    record_sync_base "$(git rev-parse "$BASE")" "$(git rev-parse "$candidate")"
+    record_sync_base "$source" "$candidate"
 }
 
 show_divergence() {
@@ -1232,7 +1255,7 @@ case "$CMD" in
         B="$(branch)"
         if [[ "$EXECUTION" == cloud ]]; then
             SHA="$(git rev-parse HEAD)"
-            step --git "Back up '$B' to GitHub" git push -u github "$B:refs/heads/$B"
+            step --git "Back up '$B' to GitHub" push_backup "$B" "$SHA"
             helper cloud publish --branch "$B" --sha "$SHA"
             echo "CI publication succeeded. Updating this checkout."
             clean
@@ -1247,30 +1270,27 @@ case "$CMD" in
             exit 0
         fi
 
+        export PAPER_BASE_BRANCH="$BASE" PAPER_EXECUTION="$EXECUTION"
+        SNAPSHOT="$(mktemp "${TMPDIR:-/tmp}/paper-publish.XXXXXXXX")"
+        trap 'rm -f -- "$SNAPSHOT"' EXIT
         if [[ "$B" == "$BASE" ]]; then
-
-            step --git "Update '$BASE' from GitHub and Overleaf" sync_collaborative_base
-            step --git "Back up '$BASE' to GitHub" push_base_backup
-            step --git "Publish '$BASE' to Overleaf" publish_overleaf
-
+            step --git "Update '$BASE' from GitHub and Overleaf" sync_collaborative_base "$SNAPSHOT"
+            read -r OVERLEAF_OID SOURCE_OID < "$SNAPSHOT"
+            step --git "Back up '$BASE' to GitHub" push_backup "$BASE" "$SOURCE_OID"
+            step --git "Publish '$BASE' to Overleaf" publish_overleaf "$OVERLEAF_OID" "$SOURCE_OID"
             echo "Published '$BASE' to GitHub and Overleaf."
-
         else
             WORK="$B"
-
-            step --plain --git "1/6 Update '$BASE' from GitHub and Overleaf" sync_collaborative_base
-
+            step --plain --git "1/6 Update '$BASE' from GitHub and Overleaf" sync_collaborative_base "$SNAPSHOT"
+            read -r OVERLEAF_OID BASE_OID < "$SNAPSHOT"
             WORK_OID="$(git rev-parse --verify "refs/remotes/github/$WORK" 2>/dev/null || true)"
-            step --plain "2/6 Reconcile '$WORK' onto '$BASE'" reconcile_feature "$WORK" "$WORK_OID"
-
-            verify_ci_tree "$WORK"
-            step --plain --git "3/6 Back up '$WORK' to GitHub" git push -u github "$WORK:refs/heads/$WORK"
-
-            step --plain "4/6 Fast-forward '$BASE'" fast_forward_base "$WORK"
-
-            step --plain --git "5/6 Back up '$BASE' to GitHub" push_base_backup
-
-            step --plain --git "6/6 Publish '$BASE' to Overleaf" publish_overleaf
+            step --plain "2/6 Reconcile '$WORK' onto '$BASE'" reconcile_feature "$WORK" "$WORK_OID" "$BASE_OID"
+            SOURCE_OID="$(git rev-parse --verify "refs/heads/$WORK")"
+            step --plain --git "3/6 Back up '$WORK' to GitHub" push_backup "$WORK" "$SOURCE_OID"
+            require_tip "$BASE" "$BASE_OID"
+            step --plain "4/6 Fast-forward '$BASE'" fast_forward_base "$SOURCE_OID"
+            step --plain --git "5/6 Back up '$BASE' to GitHub" push_backup "$BASE" "$SOURCE_OID"
+            step --plain --git "6/6 Publish '$BASE' to Overleaf" publish_overleaf "$OVERLEAF_OID" "$SOURCE_OID"
 
             echo
             echo "Published successfully."

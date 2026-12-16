@@ -1,6 +1,7 @@
 """Real Git integration tests; neither network nor user credentials are used."""
 import os
 from pathlib import Path
+import shlex
 import subprocess
 import tempfile
 import unittest
@@ -82,6 +83,9 @@ class WorkflowTest(unittest.TestCase):
             self.assertEqual(self.git('rev-parse', 'master^{tree}', cwd=self.root / remote),
                              self.git('rev-parse', 'master^{tree}'))
         self.assertEqual(self.git('rev-parse', 'experiment'), final)
+        for branch in ('experiment', 'master'):
+            self.assertEqual(self.git('rev-parse', '--symbolic-full-name', branch + '@{upstream}'),
+                             'refs/remotes/github/' + branch)
         self.git('merge-base', '--is-ancestor', feature_backup, final)
         self.assertEqual(self.git('rev-list', '--merges', 'master',
                                   cwd=self.root / 'overleaf'), '')
@@ -254,6 +258,65 @@ if __name__ == '__main__':
     unittest.main()
 
 class LeaseTest(WorkflowTest):
+    def race_overleaf(self, *, human=False, feature=False, fetch=True, change=True):
+        if feature:
+            self.paper('start', 'my-work')
+        if change:
+            self.commit(self.repo, 'local.tex', 'local\n')
+        competing = self.commit(self.other, 'concurrent.tex', 'keep this work\n')
+        hook = self.repo / '.git/hooks/pre-push'
+        hook.write_text(
+            '#!/bin/sh\nset -e\n[ "$1" = github ] || exit 0\n'
+            '(unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX\n'
+            f'git -C {shlex.quote(str(self.other))} push origin master)\n'
+            + ('git fetch overleaf\n' if fetch else ''))
+        hook.chmod(0o755)
+        env = dict(self.env, WORKSPACE_UI='human' if human else 'plain')
+        self.paper('publish', ok=False, env=env)
+        self.assertEqual(self.git('rev-parse', 'master', cwd=self.root / 'overleaf'), competing)
+        hook.unlink()
+        self.paper('publish', env=env)
+        files = self.git('ls-tree', '--name-only', 'master', cwd=self.root / 'overleaf').splitlines()
+        self.assertIn('concurrent.tex', files)
+        if change:
+            self.assertIn('local.tex', files)
+
+    def test_overleaf_background_fetch_during_base_backup(self):
+        self.race_overleaf()
+
+    def test_overleaf_background_fetch_during_human_feature_backup(self):
+        self.race_overleaf(human=True, feature=True)
+
+    def test_overleaf_update_without_fetch_rejects_non_fast_forward(self):
+        self.race_overleaf(fetch=False)
+
+    def test_overleaf_update_with_unchanged_projection_and_no_fetch(self):
+        self.race_overleaf(change=False, fetch=False)
+
+    def test_local_branch_advancing_during_backup_stops_export(self):
+        previous = self.git('rev-parse', 'master', cwd=self.root / 'overleaf')
+        backed_up = self.commit(self.repo, 'local.tex', 'local\n')
+        hook = self.repo / '.git/hooks/pre-push'
+        hook.write_text('#!/bin/sh\nset -e\n[ "$1" = github ] || exit 0\n'
+                        'echo later >unreviewed.tex\ngit add unreviewed.tex\ngit commit -qm later\n')
+        hook.chmod(0o755)
+        self.paper('publish', ok=False)
+        self.assertEqual(self.git('rev-parse', 'master', cwd=self.root / 'github'), backed_up)
+        self.assertEqual(self.git('rev-parse', 'master', cwd=self.root / 'overleaf'), previous)
+
+    def test_export_records_the_backup_even_if_local_branch_advances_during_push(self):
+        backed_up = self.commit(self.repo, 'local.tex', 'local\n')
+        hook = self.repo / '.git/hooks/pre-push'
+        hook.write_text('#!/bin/sh\nset -e\n[ "$1" = overleaf ] || exit 0\n'
+                        'echo later >later.tex\ngit add later.tex\ngit commit -qm later\n')
+        hook.chmod(0o755)
+        self.paper('publish')
+        self.assertNotEqual(self.git('rev-parse', 'master'), backed_up)
+        for remote in ('github', 'overleaf'):
+            self.assertEqual(self.git('rev-parse', 'master', cwd=self.root / remote), backed_up)
+        for ref in ('source', 'overleaf'):
+            self.assertEqual(self.git('rev-parse', f'refs/paper-sync/master/{ref}'), backed_up)
+
     def test_background_fetch_cannot_refresh_publication_lease(self):
         # The hook models a concurrent writer and an editor auto-fetch occurring
         # after our synchronization snapshot but before publication.
@@ -264,7 +327,6 @@ class LeaseTest(WorkflowTest):
         self.commit(self.repo, 'local.tex', 'local\n')
         self.remote_commit('overleaf', 'coauthor.tex', 'coauthor\n')
         hook = self.repo / '.git/hooks/post-merge'
-        import shlex
         hook.write_text('#!/bin/sh\n' +
                         'git --git-dir=' + shlex.quote(str(self.root / 'github')) +
                         ' update-ref refs/heads/master ' + competing + '\n' +

@@ -157,6 +157,13 @@ def select(records, project, session, action, files, args):
     legacy = [r for r in records if r['session'] != EDITOR_ID and r['project'] == project]
     if args.new:
         return [r for r in legacy if not session or r['session'] == session]
+    # Only an inherited workspace ID is a hint. Exact targeting takes precedence
+    # even when another editor is the sole holder of the requested file.
+    if getattr(args, 'session', None) is not None:
+        named = [r for r in single + legacy if r['session'] == args.session]
+        if not named:
+            raise ValueError('The requested Editor session is unavailable. Check workspace-edit list.')
+        return named
     if session and session != EDITOR_ID:
         named = [r for r in legacy if r['session'] == session]
         if named:
@@ -170,11 +177,15 @@ def select(records, project, session, action, files, args):
     return single
 
 
-def show_project(root, start=False):
+def show_project(root, start=False, session=None):
     """Bring a project forward in the Editor without activating its window (design §3)."""
     from project_workspace import activate, editor_record
+    if session is not None and (session != EDITOR_ID or start):
+        raise ValueError('show-project targets the single Editor. Omit --session to allow --start.')
     record = editor_record()
     if record is None:
+        if session is not None:
+            raise ValueError('The requested Editor session is unavailable. Check workspace-edit list.')
         if not start:
             print(json.dumps({'ok': True, 'skipped': 'not_running'}))
             return 0
@@ -211,7 +222,7 @@ def run(argv=None, _locked=False):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('paths', nargs='*', help='folder or files; list inspects live editors; show-project ROOT brings a project forward in the Editor without activating its window')
     parser.add_argument('--project', help='project root')
-    parser.add_argument('--session', help='paired workspace ID')
+    parser.add_argument('--session', help='require this exact Editor session ID')
     parser.add_argument('--line', type=int, default=0, help='one-based cursor line; omit to preserve it')
     parser.add_argument('--column', type=int, default=1)
     parser.add_argument('--select-end-line', type=int, default=0, help='exclusive end of source selection')
@@ -247,7 +258,7 @@ def run(argv=None, _locked=False):
     if action == 'show-project':
         if len(args.paths) != 1 or not Path(args.paths[0]).expanduser().is_dir():
             parser.error('show-project requires one project directory.')
-        return show_project(Path(args.paths[0]).expanduser().resolve(), start=args.start)
+        return show_project(Path(args.paths[0]).expanduser().resolve(), start=args.start, session=args.session)
     if args.discard and action != 'reload':
         parser.error('--discard applies only to reload.')
     if args.expected_version and action not in ('reload', 'apply', 'save'):

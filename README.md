@@ -252,6 +252,8 @@ github/<feature>   isolated work and backup
 2. Fresh Overleaf manuscript changes are merged into the base; identical file trees skip redundant history replays, and conflicts stop for manual resolution.
 3. All pushes are standard fast-forward updates—neither GitHub nor Overleaf is ever force-pushed. Overleaf always receives a linear history whose tree matches the verified manuscript export.
 
+`paper publish` uses the Overleaf commit it reconciled and the exact GitHub backup, including that backup's committed exclusion rules. A background fetch cannot change the parent of the export. If publication stops because a branch or the exclusions changed, review `git status` and rerun `paper publish` to include the new work. GitHub may already have the backup.
+
 `paper clear-feature-branches` lists eligible branches by default. When deleting (`--all-merged` or explicit names), it fetches GitHub first, verifies that both local and remote branch tips are merged into both local and GitHub bases, skips checked-out or unmerged branches, deletes locally with `git branch -d`, and atomically verifies each remote branch has not moved before deleting it on GitHub. It never touches Overleaf.
 
 ### Clean Overleaf exports
@@ -327,6 +329,8 @@ workspace-edit apply FILE --expected-version SHA256 --edits-file edits.json
 workspace-edit save FILE --expected-version SHA256
 workspace-edit reload FILE [--discard --expected-version SHA256]
 ```
+
+Use `--session ID` from `workspace-edit list` to address a specific live Editor. If the session is unavailable, the request stops. An inherited workspace ID serves as a routing hint.
 
 `status` and `read` return live buffer metadata and a SHA256 `version` over the complete buffer. `apply` performs one atomic, undoable edit without saving (JSON array of one-based `{"start":{"line":1,"column":1},"end":{"line":1,"column":4},"text":"..."}` objects), and `save` writes through the editor while preserving undo history and cursor state. Both reject stale versions, disk conflicts, or read-only buffers.
 
