@@ -1,12 +1,10 @@
 # paper-scripts
 
-`paper-scripts` provides a single command layer (`paper`) for writing LaTeX papers, posters, and slides across local machines, cloud coding agents, GitHub, and Overleaf.
+Use `paper` to write LaTeX papers, posters, and slides locally or with a cloud coding agent.
 
-The core workflow revolves around three explicit boundaries:
-
-- **`paper commit`** creates a local checkpoint without pushing anywhere.
-- **`paper backup`** pushes committed work to your private GitHub repository and never touches Overleaf.
-- **`paper publish`** reconciles fresh remote state and publishes verified manuscript changes to Overleaf.
+- **`paper commit`** creates a local checkpoint.
+- **`paper backup`** pushes committed work to your private GitHub repository only.
+- **`paper publish`** reconciles both remotes, backs up the integrated commit on GitHub and exports its manuscript to Overleaf. Review and build the manuscript before publishing.
 
 ```mermaid
 flowchart LR
@@ -23,25 +21,30 @@ flowchart LR
 
 ## Installation
 
-Clone the repository and publish it with `workspace-release` (part of the agents configuration):
+On Linux or macOS with `workspace-release` from the agents configuration, install the committed checkout with these commands.
 
 ```bash
 git clone https://github.com/m1gwings/paper-scripts.git ~/Projects/paper-scripts
 workspace-release publish ~/Projects/paper-scripts
 ```
 
-Publishing tests the committed tree, stores it as an immutable release, and links four commands (`paper`, `project-open`, `project-terminal`, and `workspace-edit`) in `~/.local/bin` to that release, as declared in `release.toml`. Uncommitted edits in the checkout never reach the installed commands; publish again after committing a change. Ensure `~/.local/bin` is on your `PATH`.
+Publishing tests the committed tree and switches the four commands in [`release.toml`](release.toml) to an immutable release. Put `~/.local/bin` on your `PATH` for `paper`, `project-open`, `project-terminal` and `workspace-edit`. Publish again after committing changes.
 
-**Core requirements:**
-- Bash, Git, GNU `readlink`, and Python 3.9+ (required for installation and all `paper` commands).
-- GitHub CLI (`gh`) for repository creation, CI setup, and cloud workflow dispatch.
-- `latexmk` and a TeX distribution for local builds.
-- VS Code (`code`) for `--vscode`, or Kitty and Micro for `--terminal`.
-- For native Overleaf TeX restoration and page-by-page PDF comparison (`paper tex`): Linux `x86_64`, Python 3.12+, Perl, `curl`, `tar`, `xz`, and Poppler's `pdftoppm`.
+For standalone use, run `export PATH="$PWD:$PATH"` from the tool clone before changing directories. Check with `paper help`. In an initialized paper, `.paper/runtime/paper help` uses that project's pinned copy.
+
+| Operation | Requirements |
+| --- | --- |
+| Run `paper` | Bash, Git, `readlink -f` and Python 3.9+ |
+| Publish the tools or run the test suite | Python 3.11+ |
+| Create repositories, configure CI or dispatch cloud workflows | GitHub CLI (`gh`) |
+| Build locally | `latexmk` and TeX. Projects with `.paper/tex_environment.json` require the pinned toolchain for the host. |
+| Open a workspace | VS Code (`code`) for `--vscode`, Kitty and Micro for `--terminal` |
+| Restore native Overleaf TeX | Linux `x86_64`, Python 3.12+, Perl, `curl`, `tar` and `xz` |
+| Compare rendered pages | Poppler’s `pdftoppm` |
 
 ## Quickstart
 
-Create a **Blank Project** on Overleaf, copy its project ID or full `https://www.overleaf.com/project/ID` URL, and run:
+Sign in with `gh auth login`. Create a **Blank Project** on Overleaf. Use its ID or full `https://www.overleaf.com/project/ID` URL in the command for your document type.
 
 ```bash
 paper create OVERLEAF_ID OWNER/my-paper             # default directory: ./paper
@@ -49,13 +52,13 @@ paper create --poster OVERLEAF_ID OWNER/my-poster   # default directory: ./poste
 paper create --slides OVERLEAF_ID OWNER/my-slides   # default directory: ./slides
 ```
 
-`paper create` clones Overleaf (using username `git` and an Overleaf Git token generated in Overleaf account settings, separate from your website/SSO password), initializes project infrastructure, commits locally, and pushes to a new **private** GitHub repository. It does not push to Overleaf; inspect the starter and run `paper publish` when ready.
+Use username `git` and a Git token from your Overleaf account settings. The token is separate from your website or SSO password. `paper create` clones Overleaf, initializes the project, commits locally and pushes to a new **private** GitHub repository. Run the remaining commands inside the new project (`cd paper`, `cd poster` or `cd slides`). The starter reaches Overleaf when you run `paper publish`.
 
 ## Everyday workflows
 
-Every paper repository has a collaborative **base branch** (usually `main` or `master`, detected automatically from Overleaf) alongside optional short-lived feature branches.
+Use the collaborative **base branch** (usually `main` or `master`) for direct edits. Local commands detect it from Overleaf’s tracking references. Cloud commands use `base_branch` in `.paper/config.json`.
 
-**Small direct edit:**
+**Small direct edit**
 
 ```bash
 paper sync
@@ -65,7 +68,7 @@ paper commit "Clarify the stopping-time argument"
 paper publish
 ```
 
-**Isolated feature branch:**
+**Isolated feature branch**
 
 ```bash
 paper start new-lower-bound
@@ -76,16 +79,16 @@ paper backup
 paper publish
 ```
 
-`paper start` syncs the base branch before branching and immediately backs up the new branch to GitHub. `paper publish` fetches fresh state from both remotes, merges your feature into the base branch, pushes to GitHub, publishes the manuscript to Overleaf, and returns you to the base branch while keeping the feature branch intact.
+`paper start` syncs the base before branching and backs up the new branch immediately. After [publication](#reconciliation-rules), you’re on the updated base. The feature branch stays available for review and cleanup.
 
-**Cleaning up merged feature branches:**
+**Cleaning up merged feature branches**
 
 ```bash
 paper clear-feature-branches               # list eligibility without deleting
 paper clear-feature-branches --all-merged  # delete branches merged into local & GitHub bases
 ```
 
-**Standalone research notes:**
+**Standalone research notes**
 
 ```bash
 paper note new lower_bound --title "Lower Bound Derivation"
@@ -93,9 +96,7 @@ paper build notes/lower_bound.tex
 paper note list
 ```
 
-**Resolving merge conflicts:**
-
-If `paper sync` or `paper publish` stops on a conflict:
+**Resolving a conflict during `paper sync` or `paper publish`**
 
 ```bash
 git status
@@ -105,13 +106,13 @@ git merge --continue
 paper status
 ```
 
-To abandon the merge instead, run `git merge --abort`.
+If the conflict interrupted a feature publication, switch back to that feature branch before retrying `paper publish`. A retry on the base publishes only the base. To abandon a merge in progress, run `git merge --abort`.
 
 ## Command reference
 
 Run `paper help` for the complete reference and `paper examples` for compact recipes.
 
-At a terminal, `paper` shows each workflow step as one line with its duration (Git's output appears only when a step fails, with the command to run next), follows cloud CI runs live, summarizes `paper status`, and reports LaTeX errors as `file:line`. Agents and pipes get the plain output; `WORKSPACE_UI=plain|human` forces either view. The shared presentation library `lib/cli_ui.py` is a byte-identical copy of `agents-config/terminal/cli_ui.py`.
+At a terminal, `paper` shows step durations, follows cloud CI runs live and reports LaTeX errors as `file:line`. Failed Git steps include diagnostics and a suggested command. Agents and pipes get plain output. Set `WORKSPACE_UI=plain|human` to choose a view.
 
 ### Lifecycle & remotes
 
@@ -133,13 +134,13 @@ At a terminal, `paper` shows each workflow step as one line with its duration (G
 
 | Command | Description |
 | --- | --- |
-| `paper build [--watch] [ROOT.tex]` | Compile with `latexmk` into `output/` (default: `main.tex`). Without a root, `--watch` watches all standalone `.tex` documents. |
-| `paper watch register \| unregister ROOT [--client NAME] [--pid PID]` | Add or remove a project of the shared build watcher; `paper watch status [--json]` lists them and `paper watch stop` stops it. |
-| `paper view [ROOT.tex]` | Build and open the PDF in `workspace-read`, Evince, or the system viewer. |
+| `paper build [--watch] [ROOT.tex]` | Compile into `output/` once or on saved changes. |
+| `paper watch register \| unregister \| status \| stop` | Manage the [shared build watcher](#watching-saved-changes). |
+| `paper view [ROOT.tex]` | Build and open the PDF. |
 | `paper clean [ROOT.tex]` | Remove generated build files for the selected document. |
 | `paper note new NAME [--title TITLE] [--open] [--force]` | Create a standalone LaTeX note in `notes/<name>.tex` using the project's macros. |
 | `paper note list` | List research notes with their titles and build status. |
-| `paper tex sync \| capture \| install \| status \| check \| compare-pdf` | Capture, restore, and verify a pinned Overleaf TeX Live environment (see [`docs/tex_environment.md`](docs/tex_environment.md)). |
+| `paper tex sync \| enroll \| capture \| install \| status \| check \| compare-pdf` | Capture, restore and verify a [pinned Overleaf TeX Live environment](docs/tex_environment.md). |
 | `paper open [DIR \| ALIAS] [--terminal \| --vscode]` | Open a paper workspace (see [Local workspaces](#local-workspaces) for `project-open`, `project-terminal`, and `workspace-edit`). |
 
 ### Tasks, CI & notifications
@@ -156,14 +157,14 @@ At a terminal, `paper` shows each workflow step as one line with its duration (G
 
 ### Repository layout
 
-Every initialized repository gets a self-contained, versioned layout:
+The generated project files travel with the repository.
 
 ```text
 AGENTS.md                              project-specific instructions and managed workflow blocks
 .paper/config.json                     non-secret project settings
 .paper/manifest.json                   managed-file versions and hashes
 .paper/WORKFLOW.md                     concise lifecycle contract
-.paper/runtime/                        pinned paper-scripts runtime used by CI and local tools
+.paper/runtime/                        pinned paper-scripts runtime for CI and standalone use
 .github/workflows/paper-preview.yml    unprivileged PDF preview build
 .github/workflows/paper-notify.yml     trusted notification workflow
 .github/workflows/paper-publish.yml    trusted sync and publication workflow
@@ -171,19 +172,19 @@ notes/                                 standalone research notes
 tasks/                                 task records (NNN_slug/task.md) and task artifacts, created on demand
 ```
 
-Because `.paper/runtime/` is vendored per repository, updating your local `paper-scripts` checkout never silently changes existing papers. Upgrade a paper explicitly by running `paper init`, reviewing the diff, and committing.
+The installed `paper` command uses the published release. CI uses the runtime committed in the paper. To update that copy, run the installed `paper init`, review the diff and commit it.
 
-**Task records (`tasks/`):** Multi-step research or writing tasks are tracked by `agents-workspace` checkpoints: the first checkpoint of a task creates `tasks/NNN_slug/task.md` with a generated block (title, status, task ID, objective, current checkpoint, next step), and the folder keeps the task's artifacts. Notes below the block are preserved, and the Git-tracked record lets `agents-workspace resume` import the task on another machine. Without `agents-workspace`, write the same record by hand. Inspect progress with `paper task status` (or `--all`) and recoverably delete tasks by number (e.g., `002`) or folder name with `paper task delete`. `paper init` retires the `tasks/index.md` queue and `tasks/template.md` of older layouts when Git holds them unmodified.
+The first `workspace checkpoint` creates `tasks/NNN_slug/task.md`. Its generated block holds the title, status, ID, objective, current checkpoint and next step. Put notes below the block and artifacts beside the record. Commit them together so `workspace resume` can import the task on another machine. Without `workspace` you can write the same record by hand. Use `paper task delete` with a number such as `002` or a folder name. `paper init` retires `tasks/index.md` and `tasks/template.md` when Git holds them unmodified.
 
 ### Scaffolding and upgrades
 
-`paper init` inspects the repository and behaves conservatively:
+`paper init` inspects the repository before writing files.
 
 - **Blank projects** receive a compilable starter (`main.tex`, `content/`, `appendix/`, `algs/`, `figures/`, `tables/`, `references.bib`, `projectmacros.tex`, and `papermacros.sty`) for the chosen document type (`paper`, `poster`, or `slides`). Recognized title, author, and date fields from Overleaf's stock blank `main.tex` are preserved.
-- **Existing manuscripts** keep all source files, macros, and bibliography untouched.
-- **Upgrades** refresh untouched managed files using manifest hashes, preserve custom files and custom `AGENTS.md` content outside the four marker-managed blocks (see [`templates/README.md`](templates/README.md)), and stop before overwriting edited managed files.
+- **First setup of an existing manuscript** leaves its source files, macros and bibliography untouched.
+- **Upgrades** use manifest hashes to refresh unchanged managed files, including a managed `papermacros.sty`. They preserve custom files and custom `AGENTS.md` content outside the four marker-managed blocks (see [`templates/README.md`](templates/README.md)), and stop before overwriting edited managed files.
 - **`paper init --force`** reinstalls starter paths, saving backups of differing files under `.paper/scaffold-backups/`.
-- **`paper init --workflow-only`** upgrades `.paper/runtime/` and `.paper/WORKFLOW.md` without touching manuscript sources, `papermacros.sty`, an existing `AGENTS.md`, or `.github/workflows/`.
+- **`paper init --workflow-only`** refreshes `.paper/runtime/`, `.paper/WORKFLOW.md` and the manifest, fills missing configuration defaults and preserves manuscript sources, `papermacros.sty` and `.github/workflows/`. Omit type flags to preserve the existing `AGENTS.md`. Explicit `--poster` or `--slides` can replace an untouched default.
 
 ### Project settings (`.paper/config.json`)
 
@@ -191,40 +192,53 @@ Because `.paper/runtime/` is vendored per repository, updating your local `paper
 
 ### Editing default templates
 
-Default agent instructions live in [`templates/AGENTS.paper.md`](templates/AGENTS.paper.md), [`templates/AGENTS.poster.md`](templates/AGENTS.poster.md), and [`templates/AGENTS.slides.md`](templates/AGENTS.slides.md). Edit them directly in your `paper-scripts` checkout; new projects use them immediately and existing projects adopt managed-block updates on `paper init`. See [`templates/README.md`](templates/README.md) for the marker-block contract.
+Default agent instructions live in [`templates/AGENTS.paper.md`](templates/AGENTS.paper.md), [`templates/AGENTS.poster.md`](templates/AGENTS.poster.md) and [`templates/AGENTS.slides.md`](templates/AGENTS.slides.md). After you [publish the tools](#installation), new projects use those templates. Existing projects adopt [managed block updates](templates/README.md) on `paper init`.
 
 ### Recovering an interrupted `paper create`
 
-If creation stops midway, inspect `git status`, `git remote -v`, and `gh repo view OWNER/REPO` rather than deleting the directory:
+Keep the directory and inspect `git status`, `git remote -v` and `gh repo view OWNER/REPO`.
 
-- **Remotes already match:** re-running `paper create` runs conservative `paper init` without overwriting work. Review, commit, and run `paper backup`.
-- **Clone finished before remote rename:** verify `origin` points to the intended Overleaf project, then run `git remote rename origin overleaf` and `paper init`.
-- **GitHub creation failed:** if `OWNER/REPO` does not exist yet, commit local initialization and run `gh repo create OWNER/REPO --private --source=. --remote=github --push`. If it already exists, verify its history before adding it as the `github` remote.
-- **Push failed:** verify the repository state and run `paper backup`, then check with `paper doctor`.
+| Where creation stopped | How to continue |
+| --- | --- |
+| Remotes already match | Repeat `paper create` to run conservative `paper init`. Review, commit and run `paper backup`. |
+| Clone finished before remote rename | Verify `origin` points to the intended Overleaf project, then run `git remote rename origin overleaf` and `paper init`. |
+| GitHub creation failed | If `OWNER/REPO` is absent, commit local initialization and run `gh repo create OWNER/REPO --private --source=. --remote=github --push`. If it exists, verify its history before adding it as the `github` remote. |
+| Push failed | Verify repository state, run `paper backup` and check with `paper doctor`. |
 
 ## Building, viewing, and Overleaf parity
 
-`paper build [ROOT.tex]` compiles with `latexmk` and writes the PDF to `output/main.pdf` (or `output/<subdir>/<name>.pdf` for nested roots such as `notes/lower_bound.tex`). Auxiliary files, logs, SyncTeX data, and build status (`output/.latex/<stem>.build.json`) stay hidden inside `output/.latex/`. Keep `/output/` in `.gitignore` rather than ignoring `*.pdf`, so tracked source figures remain versioned.
+`paper build [ROOT.tex]` runs `latexmk` on the selected document. It defaults to the pinned TeX manifest’s main document or `main.tex`. The PDF mirrors the source path under `output/`, so `notes/lower_bound.tex` produces `output/notes/lower_bound.pdf`. Ignore `/output/` in Git and keep PDF source figures versioned.
 
-- **Watch mode (`paper build --watch [ROOT.tex]`):** rebuilds automatically on source or dependency changes. Without a root argument, it discovers and watches all standalone `.tex` documents in the repository (such as `main.tex` and `notes/*.tex`), mirroring their paths under `output/`, and rebuilds whenever any TeX/BibTeX input recorded in `.fls`/`.fdb_latexmk` (including generated figures and symlinks) changes. Builds are serialized by a lock, and failed builds preserve the last valid PDF and SyncTeX map.
-- **Shared build watcher (`paper watch`):** one background process per user watches every project open in Editor or Reader exactly as `paper build --watch` does, running each build as a `paper build ROOT.tex` child in its project. Builds of different projects run concurrently, builds within a project stay serialized, and a failing project never affects the others. The daemon starts on the first registration, listens on `$XDG_RUNTIME_DIR/paper/watch.sock`, logs to `~/.local/state/paper/watch.log` (each project's compiler output goes to `output/.latex/.watch.log`), and exits when the last project unregisters. A project stays watched while any client holds it:
+`paper view [ROOT.tex]` builds and opens the PDF. Set `PAPER_PDF_VIEWER` to choose an executable. The default is `workspace-read` when available, then `open` on macOS or Evince and `xdg-open` on Linux.
 
-  ```bash
-  paper watch register ROOT --client editor --pid EDITOR_PID   # idempotent; any path inside the repository
-  paper watch register ROOT --client reader --pid READER_PID
-  paper watch unregister ROOT --client editor                  # --all drops every client
-  paper watch status --json                                    # {"running", "pid", "projects": [{"root", "clients", "state", "building", "sources", "error"}]}
-  ```
+### Watching saved changes
 
-  With `--pid`, the client is dropped automatically when that process exits. Registration resolves the Git top level, ignores repositories without `.paper/config.json` or standalone `.tex` documents, and records the caller's runtime, whose `build.py` runs the project's builds. A project that a `paper build --watch` process already watches (`output/.latex/.project.watch.lock`) is left to it and taken over once that process stops. A rewritten runtime (for instance after `paper init` upgrades `.paper/runtime`) reloads the daemon in place, keeping its registrations.
-- **Viewing (`paper view [ROOT.tex]`):** builds and opens the PDF in `workspace-read` when installed, falling back to Evince or `xdg-open` (override with `PAPER_PDF_VIEWER`).
-- **Overleaf compilation parity (`paper tex`):** when the optional `workspace-overleaf` HTTP connector is installed, `paper create`, `paper sync`, `paper publish`, and watch builds automatically capture Overleaf's compiler, TeX Live image, and build outputs, restore a matching frozen native TeX Live environment, and verify rendered page parity without blocking editing. Standalone users can also import an Overleaf compile log manually via `paper tex capture` and `paper tex install`. See [`docs/tex_environment.md`](docs/tex_environment.md) for supported environments, caching, and diagnostics.
+`paper build --watch [ROOT.tex]` rebuilds on changes to sources and recorded TeX or BibTeX inputs (`.fls` and `.fdb_latexmk`), including generated figures and symlinks. Omit the root to watch every standalone document, including `main.tex` and `notes/*.tex`. Each scan checks file identities and reuses results for unchanged files.
+
+Editor and Reader share one `paper watch` process per user. It runs each build in its own project, serializes builds within a project and handles different projects concurrently. A failed build stays local to that project.
+
+```bash
+paper watch register ROOT --client editor --pid EDITOR_PID   # idempotent for any path inside the repository
+paper watch register ROOT --client reader --pid READER_PID
+paper watch unregister ROOT --client editor                  # --all drops every client
+paper watch status --json                                    # {"running", "pid", "projects": [{"root", "clients", "state", "building", "sources", "error"}]}
+```
+
+Registration resolves the Git root and requires `.paper/config.json` or a standalone `.tex` file. The watcher starts on first registration and exits after the last client leaves. With `--pid`, clients leave automatically when their processes exit. Each project uses the registering client’s `build.py`. Updating the watcher runtime in place reloads it with registrations intact. An existing `paper build --watch` keeps its project lock (`output/.latex/.project.watch.lock`) until exit, then the shared watcher takes over.
+
+For diagnostics, check `~/.local/state/paper/watch.log` and the project’s compiler log `output/.latex/.watch.log`. The private socket is `$XDG_RUNTIME_DIR/paper/watch.sock` or `/tmp/paper-UID/watch.sock` when `XDG_RUNTIME_DIR` is unset.
+
+### Build status and verification
+
+The compiler writes `<stem>.build.json` alongside logs, auxiliary files and SyncTeX data under `output/.latex/`, mirroring source subdirectories. A failed build keeps the last valid PDF and matching SyncTeX map. Check the build status before relying on the displayed PDF.
+
+Overleaf verification records its result separately in `output/.overleaf/status.json`. Editor and Reader show verification warnings only for the main document. Both flag a preview built with different TeX settings from the verified environment. A verification warning can accompany a successful local build.
+
+With `workspace-overleaf`, `paper create`, `paper sync`, `paper publish` and local builds request verification. Builds schedule it in the background. Use `paper tex status` for details or `paper tex sync` to request a refresh. The [TeX environment guide](docs/tex_environment.md) covers frozen toolchain restoration, rendered page comparisons, caching, diagnostics and manual import with `paper tex capture` and `paper tex install`.
 
 ## Shared macros and revision tracking
 
-Starter projects share a single agent-neutral package, `templates/latex/papermacros.sty`, while keeping paper-specific notation in `projectmacros.tex`. See [`templates/latex/README.md`](templates/latex/README.md) for package options, rendering modes (`visible`, `applied`, `reverted`), and usage rules.
-
-Core revision commands:
+Starter projects share `templates/latex/papermacros.sty`. Keep paper-specific notation in `projectmacros.tex`. See [`templates/latex/README.md`](templates/latex/README.md) for package options and usage rules.
 
 | Operation | Command |
 | --- | --- |
@@ -236,7 +250,7 @@ The `visible`, `applied`, and `reverted` package modes control PDF rendering onl
 
 ## Synchronization, clean Overleaf exports, and safety
 
-A paper repository connects two remotes alongside optional feature branches:
+A paper repository connects two remotes and can have feature branches.
 
 ```text
 overleaf/<base>    collaborative manuscript on Overleaf
@@ -246,34 +260,36 @@ github/<feature>   isolated work and backup
 
 ### Reconciliation rules
 
-`paper start`, `paper sync`, and `paper publish` fetch both remotes before updating the base branch:
+Start with a clean working tree. Run `paper sync` from the base branch. Local sync stops after step 1 without pushing. `paper start` runs step 1 before branching. `paper publish` runs all three steps.
 
-1. Fresh GitHub commits are merged into the local base without rewriting history.
-2. Fresh Overleaf manuscript changes are merged into the base; identical file trees skip redundant history replays, and conflicts stop for manual resolution.
-3. All pushes are standard fast-forward updates—neither GitHub nor Overleaf is ever force-pushed. Overleaf always receives a linear history whose tree matches the verified manuscript export.
+1. **Reconciliation.** `paper` fetches both remotes, merges GitHub changes into the base and imports coauthor changes on manuscript paths. Identical manuscript trees skip redundant merges. Resolve conflicts before continuing.
+2. **GitHub backup.** On a feature branch, `paper` merges its GitHub counterpart and the updated base, backs up the feature and fast-forwards the base. Both direct and feature publication back up the integrated base on GitHub.
+3. **Overleaf export.** `paper` exports that exact backup with its committed exclusions, extending the reconciled Overleaf commit with linear history. A background fetch cannot change the chosen parent. Publication uses ordinary fast-forward pushes.
 
-`paper publish` uses the Overleaf commit it reconciled and the exact GitHub backup, including that backup's committed exclusion rules. A background fetch cannot change the parent of the export. If publication stops because a branch or the exclusions changed, review `git status` and rerun `paper publish` to include the new work. GitHub may already have the backup.
+If a branch or exclusion changes during publication, review `git status` and rerun `paper publish` from the intended branch to include the new work. The GitHub backup may already be complete. Check the [cloud workflow](#cloud-execution) when working through GitHub alone.
 
-`paper clear-feature-branches` lists eligible branches by default. When deleting (`--all-merged` or explicit names), it fetches GitHub first, verifies that both local and remote branch tips are merged into both local and GitHub bases, skips checked-out or unmerged branches, deletes locally with `git branch -d`, and atomically verifies each remote branch has not moved before deleting it on GitHub. It never touches Overleaf.
+For cleanup, `paper clear-feature-branches` lists eligibility by default. With `--all-merged` or explicit names it fetches GitHub and checks that both tips of each selected feature are merged into both local and GitHub bases. Checked-out and unmerged branches stay in place. GitHub deletions atomically check the reviewed tips, then `git branch -d` removes local branches. Overleaf stays untouched.
 
 ### Clean Overleaf exports
 
-By default, `.paper/config.json` excludes tooling and private directories from Overleaf while keeping everything on GitHub:
+These defaults in `.paper/config.json` keep tooling and private files on GitHub only.
 
 ```json
-"overleaf_exclude": [".paper/", ".github/", ".codex/", ".agents/", ".vscode/", ".gitignore", "AGENTS.md", "tasks/", "notes/", "tools/", "references/", "README.md"],
-"overleaf_exclude_basenames": [".gitkeep"]
+{
+  "overleaf_exclude": [".paper/", ".github/", ".codex/", ".agents/", ".vscode/", ".gitignore", "AGENTS.md", "tasks/", "notes/", "tools/", "references/", "README.md"],
+  "overleaf_exclude_basenames": [".gitkeep"]
+}
 ```
 
-Paths are repository-relative without globs (`references/` is reading material; `references.bib` stays exported). Set both lists to `[]` for full-tree exports. Commits touching only excluded paths do not create Overleaf commits, and coauthor edits on Overleaf are imported only for manuscript paths.
+Paths are repository-relative, with no globs. Basenames apply at every depth. `references/` holds reading material and `references.bib` stays exported. Set both lists to `[]` for full-tree exports. Changes confined to excluded paths create no Overleaf commit.
 
-`paper status` reports manuscript sync against Overleaf separately from GitHub backup status. At a terminal it prints a compact summary with the next command to run; non-terminal output and `--verbose` keep the full report (`--verbose` adds raw commit counts).
+`paper status` compares the last fetched manuscript state with Overleaf and reports GitHub backup separately. The terminal summary suggests a next command. Non-terminal output gives the full report and `--verbose` adds raw commit counts.
 
 ## Local workspaces
 
 ### Opening projects (`paper open` and `project-open`)
 
-`paper open` opens a paper repository in either VS Code or the terminal Editor (Kitty + Micro + project shell + Build tab following the shared build watcher + PDF viewer). `project-open` provides the same launcher for any directory, including non-Git projects.
+`paper open` opens a paper repository. `project-open` works with any directory, including non-Git projects.
 
 ```bash
 paper open                            # open current paper using configured editor
@@ -285,25 +301,32 @@ paper open --hot                      # list recently used projects (requires wo
 project-open --read index.md DIR      # open Markdown in workspace-read with a minimized editor
 ```
 
-`paper open` defaults to `vscode` (override via `git config [--global] paper.editor terminal`, `PAPER_EDITOR`, or `--terminal`/`--vscode`); `project-open` defaults to `terminal`.
+`paper open` checks the command flags first, then `PAPER_EDITOR`, then Git’s `paper.editor` setting. It defaults to `vscode`. Run `git config [--global] paper.editor terminal` to choose the terminal Editor. `project-open` defaults to `terminal`.
 
-**One Editor for all projects.** Terminal opens, `workspace-edit` and `project-terminal` route into a single Editor window (one Kitty process with a private socket, `$XDG_RUNTIME_DIR/project-workspaces/editor.sock`, app ID `workspace-editor`), starting it when absent. One Micro process holds every project's files. Its window title is `Editor`.
+With `workspace-project`, exact registered paths and aliases take precedence over fuzzy matches. A failed launch leaves the recent-project list unchanged. Managed opens report partial success if Editor opens but Reader cannot confirm the document. Use `--no-reader` for an Editor-only launch.
 
-- **Project shells.** Each project has its own shell, started on the project's first activation. The active project's shell sits below Micro; the others wait, alive, in a hidden tab (Kitty's `tab_bar_filter` hides it and tab navigation skips it). Switching projects moves panes in one in-process Kitty call, drawn once: about 3–5 ms inside Kitty, about 30 ms end to end from the hook. The split height and a hidden terminal (Ctrl+\`) carry over. Scrollback is capped at 2000 lines per pane.
-- **Task tabs** (`project-terminal run`, Build, Experiments, SSH) belong to their project: each Kitty pane carries the user variable `workspace_project=<root>`, and a new tab joins the end of its project's group. LaTeX projects get a `Build` tab that follows the shared build watcher's output (`output/.latex/.watch.log`).
-- **Micro's project hook.** Micro calls `$WORKSPACE_EDITOR_PROJECT_HOOK` (`lib/editor_hook.py`) in the background: `HOOK ROOT` when the active tab's project changes (empty for a Loose file), `--opened ROOT` and `--closed ROOT` when a project gains its first or loses its last tab (registering it with, or unregistering it from, `paper watch`), and `--busy ROOT`, which prints what runs in the project's shell or task tabs before Micro asks to close it.
-- **Coming forward.** `workspace-edit show-project ROOT` focuses the project in Micro and swaps in its shell without activating the window; `project-terminal activate ROOT` and `project-terminal close-project ROOT [--force]` act on the shells alone.
-- `--new` opens a separate per-project Editor window. Per-project Editors opened by earlier releases keep working until closed and still serve their explicit `--session`.
+### One Editor for all projects
 
-In the Editor:
-- **Ctrl+\`** toggles the bottom shell split (preserving running processes and split height).
-- **Ctrl+Alt+Arrows** moves between panes; **Ctrl+Shift+Z** zooms/restores the active pane; **Ctrl+Shift+R** resizes (Kitty's built-in resize shortcut); **Ctrl+Shift+Enter** adds a shell split.
-- Pass `--focus` to activate the workspace window immediately (standalone installations without `workspace-desktop` need `--focus` to show the terminal window unminimized).
-- Optional user-level placement hooks can be configured in `~/.config/project-open/config.json` via `{"post_open": ["/path/to/hook"]}` (bypass with `--no-post-open`).
+The terminal launcher starts or reuses one Kitty window titled `Editor`, with a single Micro process and a private socket (`$XDG_RUNTIME_DIR/project-workspaces/editor.sock`, Linux app ID `workspace-editor`). `--new` opens a separate per-project window. Existing per-project Editors remain addressable by `--session` until closed.
+
+- **Project shells** start on first activation. The active shell sits below Micro. Others keep running in a tab hidden by Kitty’s `tab_bar_filter` and skipped by tab navigation. Switching projects moves panes in one Kitty call and redraws once. Visibility and split height carry over. Scrollback is capped at 2,000 lines per pane.
+- **Task tabs** (`project-terminal run`, Build, Experiments, SSH) join the end of their project’s group. Each Kitty pane carries `workspace_project=<root>`. The Build tab follows the [watcher log](#watching-saved-changes) for LaTeX projects.
+- **Micro** calls `$WORKSPACE_EDITOR_PROJECT_HOOK` (`lib/editor_hook.py`) in the background. `HOOK ROOT` switches projects (empty for a loose file). `--opened ROOT` registers the first tab with `paper watch` and `--closed ROOT` unregisters the last. `--busy ROOT` lists shell and task activity before Micro asks to close a project.
+- **`workspace-edit show-project ROOT`** selects the project and shell without activating the window. `project-terminal activate ROOT` selects the shell. `project-terminal close-project ROOT [--force]` closes the shell and task tabs, leaving Micro buffers intact.
+
+| Shortcut | Action |
+| --- | --- |
+| **Ctrl+\`** | Toggle the bottom shell split, preserving processes and height |
+| **Ctrl+Alt+Arrows** | Move between panes |
+| **Ctrl+Shift+Z** | Zoom or restore the active pane |
+| **Ctrl+Shift+R** | Resize with Kitty |
+| **Ctrl+Shift+Enter** | Add a shell split |
+
+Use `--focus` to activate Editor or, with `--read`, Reader. Without `workspace-desktop` a passive launch can leave the window minimized. Configure an optional placement hook in `~/.config/project-open/config.json` with `{"post_open": ["/path/to/hook"]}`. Pass `--no-post-open` to skip it.
 
 ### Adding task terminals (`project-terminal`)
 
-Add tabs, splits, or shared bottom docks to the Editor (or a per-project window) without injecting keystrokes into active panes:
+Add tabs, splits or shared bottom docks to either kind of Editor window without sending keystrokes to active panes.
 
 ```bash
 project-terminal list
@@ -316,7 +339,7 @@ Pass `--split` to split the editor tab (an inactive project's split waits with i
 
 ### Guarded live editor control (`workspace-edit`)
 
-When Micro runs with the companion mailbox plugin, `workspace-edit` communicates with live editor buffers over a private local mailbox without simulating keyboard input:
+With the companion Micro plugin, `workspace-edit` controls live buffers through a private local mailbox.
 
 ```bash
 workspace-edit list --json
@@ -330,20 +353,22 @@ workspace-edit save FILE --expected-version SHA256
 workspace-edit reload FILE [--discard --expected-version SHA256]
 ```
 
-Use `--session ID` from `workspace-edit list` to address a specific live Editor. If the session is unavailable, the request stops. An inherited workspace ID serves as a routing hint.
+Use `--session ID` from `workspace-edit list` to require that exact live Editor. If the session is unavailable, the request stops. An inherited workspace ID is a routing hint.
 
-`status` and `read` return live buffer metadata and a SHA256 `version` over the complete buffer. `apply` performs one atomic, undoable edit without saving (JSON array of one-based `{"start":{"line":1,"column":1},"end":{"line":1,"column":4},"text":"..."}` objects), and `save` writes through the editor while preserving undo history and cursor state. Both reject stale versions, disk conflicts, or read-only buffers.
+1. Get the whole-buffer SHA-256 `version` from `status` or `read`.
+2. Pass that version to `apply` with a JSON array of one-based `{"start":{"line":1,"column":1},"end":{"line":1,"column":4},"text":"..."}` edits. They form one atomic, undoable change in memory.
+3. Use the updated version for `save`. Editor preserves undo history and cursor state. Both operations reject stale versions, disk conflicts and read-only buffers. Use `reload --discard` only to discard inspected edits deliberately, with their current version.
 
 ### Optional companion integrations
 
-All core lifecycle, build, note, task, cloud, and terminal-launching commands work standalone. When present on `PATH`, optional external companion tools activate extra capabilities:
+Core commands work standalone. Install companion commands on `PATH` for these integrations.
 
 | Companion | Activated capabilities |
 | --- | --- |
-| `workspace-read` | Native live-reloading PDF and Markdown viewer (`paper view`, `paper open`, `project-open --read`). Falls back to Evince or `xdg-open` for PDFs. |
+| `workspace-read` | Live PDF and Markdown viewer (`paper view`, `paper open`, `project-open --read`). |
 | `workspace-project` | Project alias resolution (`paper open "alias"`), the project owning a file path, `--hot`, and `--list`. |
 | `workspace-overleaf` | Automatic Overleaf HTTP capture and background parity checks (`paper tex sync`). |
-| `agents-workspace` | Task records written from durable checkpoints (`tasks/NNN_slug/task.md`) and cross-machine task import. |
+| `workspace` (also `agents-workspace`) | [Task records](#repository-layout) and cross-machine import. |
 | `workspace-desktop` | Passive window reveal without stealing keyboard focus when opening or reusing terminal workspaces. |
 | Micro mailbox plugin | Workspace reuse, live buffer inspection, and guarded edits (`workspace-edit list/status/read/apply/save/reload/view`). |
 
@@ -351,28 +376,32 @@ All core lifecycle, build, note, task, cloud, and terminal-launching commands wo
 
 ### Cloud execution
 
-By default (`paper.execution=auto`), `paper` automatically switches to cloud mode when no `overleaf` remote is configured. To force cloud mode explicitly in a sandbox that only has GitHub access:
+Name the GitHub remote `github`, including for cloud-only work. Use `git clone -o github REPOSITORY_URL` for a fresh checkout.
+
+With `paper.execution=auto` (the default), `paper` uses cloud mode when the `overleaf` remote is absent. To force cloud mode, set `PAPER_EXECUTION=cloud` or configure the repository.
 
 ```bash
 git config paper.execution cloud
 ```
 
-(Or set `PAPER_EXECUTION=cloud` in the environment.) Provide `GH_TOKEN` as a secret environment variable with GitHub Contents write and Actions read/write permissions (never paste it into chat, commits, or remote URLs). Cloud `paper sync` and `paper publish` dispatch trusted workflows from GitHub's default branch, verify that the reviewed branch SHA has not changed, and refuse feature-branch edits to `.paper/` or `.github/`. Cloud agents never receive Overleaf or notification credentials.
+Provide `GH_TOKEN` as a secret environment variable with GitHub Contents write and Actions read/write permissions. Keep it out of chats, commits and remote URLs.
+
+In cloud mode, `paper sync` and `paper publish` run a trusted workflow from GitHub’s default branch. Sync updates the GitHub base and leaves Overleaf unchanged. Publication verifies the reviewed branch SHA and rejects feature changes to `.paper/` or `.github/`. Cloud agents need no Overleaf or notification credentials.
 
 ### Secrets and protected environments
 
-Generated GitHub Actions workflows enforce a strict trust boundary on the default branch:
+The workflows use two protected environments on the default branch.
 
 | Environment | Secrets | Purpose |
 | --- | --- | --- |
 | `paper-publish` | `OVERLEAF_TOKEN` | Fresh synchronization and explicit Overleaf publication. |
 | `paper-notify` | `DISCORD_WEBHOOK_URL` (or selected provider secret) | Manual, preview, and publication notifications. |
 
-Run `paper configure-ci` once per repository to create both protected environments and store `OVERLEAF_TOKEN` via hidden prompt. Protected environments on private GitHub repositories require repository admin access and a GitHub plan supporting private environments (Pro, Team, Education, or Enterprise).
+Run `paper configure-ci` once per repository to create both environments and store `OVERLEAF_TOKEN` at a hidden prompt. You need repository admin access. Check that your GitHub plan (Pro, Team, Education or Enterprise) supports environments for private repositories.
 
 ### PDF previews and notifications
 
-The `paper-preview` workflow compiles `root_tex` without secrets and uploads `paper.pdf` as a private GitHub Actions artifact (14-day retention). The trusted `paper-notify` workflow sends notifications linking directly to that artifact, and can also be invoked manually:
+The `paper-preview` workflow compiles the main document from `.paper/tex_environment.json` when pinned, otherwise `root_tex`. It runs without secrets and uploads `paper.pdf` as a private GitHub Actions artifact for 14 days. The trusted `paper-notify` workflow sends a link to the artifact. You can also send a notification manually.
 
 ```bash
 paper notify --title "Proof audit complete" \
@@ -380,22 +409,24 @@ paper notify --title "Proof audit complete" \
   --url "https://github.com/OWNER/REPOSITORY/actions/runs/RUN_ID/artifacts/ARTIFACT_ID"
 ```
 
-**Setting up Discord (default):**
+**Setting up Discord (default)**
+
 1. In your Discord channel, open **Edit Channel → Integrations → Webhooks → New Webhook** and copy the webhook URL.
-2. From a private terminal inside the paper repository, run:
+2. Run this command in a private terminal inside the paper repository.
    ```bash
    paper configure-notifications --provider discord
    ```
    Paste the webhook URL at the hidden prompt (pass multiple `OWNER/REPO` arguments to configure several repositories at once).
 3. Test delivery with `paper notify-test`.
 
-`paper configure-notifications` also supports `--provider webhook` (generic JSON `{title, message, url}` via `PAPER_NOTIFY_WEBHOOK_URL`) and `--provider pushover` (`PAPER_PUSHOVER_USER_KEY`, `PAPER_PUSHOVER_APP_TOKEN`, and optional `--device NAME`). To disable notifications, set `"notify_provider": "none"` in `.paper/config.json` (or `PAPER_NOTIFY_PROVIDER=none` in GitHub). Automatic preview notifications skip without failing (emitting an Actions notice) when no provider credentials are configured; explicit `paper notify` calls require valid credentials.
+`paper configure-notifications` also supports `--provider webhook` (generic JSON `{title, message, url}` via `PAPER_NOTIFY_WEBHOOK_URL`) and `--provider pushover` (`PAPER_PUSHOVER_USER_KEY`, `PAPER_PUSHOVER_APP_TOKEN` and optional `--device NAME`).
+
+To disable notifications, set `"notify_provider": "none"` in `.paper/config.json` and run `paper configure-ci`, or set `PAPER_NOTIFY_PROVIDER=none` in GitHub’s `paper-notify` environment. Missing credentials skip automatic preview notifications with an Actions notice. Explicit `paper notify` calls require valid credentials.
 
 ## Validation
 
-Run the test suite from the `paper-scripts` root:
+Run the suite from the repository root. It checks each Bash script separately.
 
 ```bash
-bash -n paper project-open project-terminal workspace-edit lib/create.sh
 python3 -m unittest discover -s tests -v
 ```

@@ -8,6 +8,7 @@ different projects build concurrently while each project's builds are serialized
 """
 import argparse
 from contextlib import contextmanager
+from functools import cache
 import fcntl
 import json
 import os
@@ -264,13 +265,15 @@ class Daemon:
         if op == 'register':
             if not os.path.isdir(root):
                 return dict(ok=False, error=f'not a directory: {root}')
+            pid, start = message.get('pid'), message.get('start')
+            if pid and start is not None and not isinstance(start, str):
+                return dict(ok=False, error='invalid process start time')
             project = self.projects.get(root)
             if project is None:
                 project = self.projects[root] = Project(root, message.get('runtime') or str(LIB))
             elif message.get('runtime'):
                 project.runtime = message['runtime']
-            pid = message.get('pid')
-            project.clients[client] = [int(pid), message.get('start')] if pid else None
+            project.clients[client] = [int(pid), start] if pid else None
             self.ever_registered = True
             say('Registered', root, 'client', client, f'pid {pid}' if pid else '')
             return dict(ok=True, watched=True, **project.record())
@@ -435,9 +438,12 @@ class Daemon:
                 return
 
     def prune_clients(self):
+        # A single Editor or Reader can own many roots. Check each (pid, start)
+        # once per sweep, including on macOS where the check starts ps.
+        alive = cache(process_alive)
         for project in list(self.projects.values()):
             for name, owner in list(project.clients.items()):
-                if owner and not process_alive(*owner):
+                if owner and not alive(*owner):
                     del project.clients[name]
                     say('Client exited:', name, project.root)
             if not project.clients:

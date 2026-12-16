@@ -182,10 +182,12 @@ def binaries_dir(root):
     return Path(root) / 'bin' / tex_arch()
 
 
-def build_environment():
-    if not MANIFEST.exists():
-        return None
-    config = load()
+def build_environment(config=None):
+    """Use the compiler's configuration snapshot, or load one for standalone callers."""
+    if config is None:
+        if not MANIFEST.exists():
+            return None
+        config = load()
     root = installation_root(config['recipe'])
     binaries = binaries_dir(root)
     if not (binaries/config['compiler']).is_file() or not (binaries/'latexmk').is_file():

@@ -466,6 +466,82 @@ sys.exit(1)
         self.assertIn('Matched Test Paper', output)
         self.assertEqual(self.record()['args'], ['--new-window', str(self.project)])
 
+    def test_only_successful_standalone_opens_promote_recents(self):
+        helper = self.bin / 'workspace-project'
+        helper.write_text(f'#!{sys.executable}\n' + '''import json, os, sys
+with open(os.environ["CALL_LOG"], "a") as out:
+    print(json.dumps(sys.argv[1:]), file=out)
+if sys.argv[1] == "resolve":
+    print(json.dumps({"name": "Paper", "resolved_path": os.environ["TARGET"]}))
+''')
+        helper.chmod(0o755)
+        calls = self.root / 'calls'
+        env = dict(self.env, TARGET=str(self.project), CALL_LOG=str(calls))
+        self.launch('alias', '--read', 'missing.md', generic=True, env=env, ok=False)
+        self.assertEqual([json.loads(s) for s in calls.read_text().splitlines()], [['resolve', 'alias', '--json']])
+        self.launch('alias', env=env)
+        # The CLI delegates the LRU update to a detached helper after success.
+        import time
+        deadline = time.monotonic() + 3
+        while len(calls.read_text().splitlines()) < 3 and time.monotonic() < deadline:
+            time.sleep(.02)
+        self.assertEqual(json.loads(calls.read_text().splitlines()[-1]), ['touch', str(self.project)])
+
+    def register_editor(self, project):
+        endpoint = self.root / f'runtime/workspace-editors/{os.getpid()}-fixture'
+        endpoint.mkdir(parents=True)
+        (endpoint / 'record.json').write_text(json.dumps({'pid': os.getpid(), 'project': str(project),
+            'session': 'editor', 'endpoint': str(endpoint)}))
+
+    def test_coordinated_paper_launch_reports_partial_delivery_and_defers_side_effects(self):
+        marker = self.root / 'unexpected'
+        config = self.root / 'config/project-open'
+        config.mkdir(parents=True)
+        (config / 'config.json').write_text(json.dumps({'post_open': ['touch', str(marker)]}))
+        env = dict(self.env, WORKSPACE_FOCUS_LAUNCH='1', XDG_CONFIG_HOME=str(config.parent))
+        self.register_editor(self.project)
+        (self.project / 'main.tex').touch()
+        helper = self.bin / 'workspace-project'
+        helper.write_text(f'#!/bin/sh\ntouch {shlex.quote(str(marker))}\n')
+        helper.chmod(0o755)
+        reader = self.bin / 'workspace-read'
+        reader.write_text('#!/bin/sh\necho "Reader offline" >&2\nexit 1\n')
+        reader.chmod(0o755)
+        output = self.launch(str(self.project), env=env, ok=False)
+        self.assertEqual(self.record()['program'], 'kitty')
+        receipt = json.loads(next(line for line in output.splitlines() if line.startswith('{"project_open"')))
+        self.assertEqual(receipt, {'project_open': str(self.project), 'reader_error': 'Reader offline'})
+        self.assertFalse(marker.exists())
+
+    def test_coordinated_launch_rejects_an_editor_registered_elsewhere(self):
+        self.register_editor(self.root)
+        env = dict(self.env, WORKSPACE_FOCUS_LAUNCH='1')
+        output = self.launch(str(self.project), generic=True, env=env, ok=False)
+        self.assertIn('Editor did not register the requested project', output)
+
+    def test_coordinated_library_launch_selects_the_entry_in_the_native_reader(self):
+        self.register_editor(self.project)
+        entry = self.project / 'README.md'
+        entry.touch()
+        env = dict(self.env, WORKSPACE_FOCUS_LAUNCH='1', PAPER_PDF_VIEWER='elsewhere')
+        state = {'ok': True, 'activeProject': {'root': str(self.project)}, 'active': 0, 'tabs': [{'path': str(entry)}]}
+        reader = self.bin / 'workspace-read'
+        reader.write_text(f'#!/bin/sh\necho {shlex.quote(json.dumps(state))}\n')
+        reader.chmod(0o755)
+        output = self.launch(str(self.project), '--read', str(entry), generic=True, env=env)
+        self.assertIn('"reader_error": ""', output)
+
+    def test_coordinated_launch_rejects_the_wrong_document_in_the_right_project(self):
+        self.register_editor(self.project)
+        (self.project / 'main.tex').touch()
+        env = dict(self.env, WORKSPACE_FOCUS_LAUNCH='1')
+        state = {'ok': True, 'activeProject': {'root': str(self.project)}, 'active': 0, 'tabs': [{'path': 'other.pdf'}]}
+        reader = self.bin / 'workspace-read'
+        reader.write_text(f'#!/bin/sh\necho {shlex.quote(json.dumps(state))}\n')
+        reader.chmod(0o755)
+        output = self.launch(str(self.project), env=env, ok=False)
+        self.assertIn('Reader did not select the requested document', output)
+
     def test_path_outside_every_project_is_rejected(self):
         wp = self.bin / 'workspace-project'
         # `resolve PATH --json` reports a Loose path with an empty root and no resolved_path.

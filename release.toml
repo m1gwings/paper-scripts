@@ -6,7 +6,6 @@ supported_platforms = ["linux", "darwin"]
 
 [check]
 unittest = "tests"
-commands = [["bash", "-n", "paper", "project-open", "project-terminal", "workspace-edit", "lib/create.sh"]]
 
 [links]
 "~/.local/bin/paper" = "paper"

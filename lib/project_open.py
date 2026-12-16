@@ -224,6 +224,11 @@ def start_single(args, *, directory, paper, name, files, kitty, mark, reader_for
             print(log.read(), file=sys.stderr, end='')
             print(f'Kitty startup log: {log.name}', file=sys.stderr)
             return process.returncode
+    if args.managed:
+        # A Kitty control socket alone cannot confirm that Micro started.
+        editor = single_editor_micro()
+        if not editor or editor.get('project') != root:
+            raise ValueError('The Editor did not register the requested project.')
     if paper:
         watch('register', root, process.pid)
 
@@ -347,7 +352,6 @@ def fail(message, hint=None, details=None, code=2):
 
 def resolve_target(target, paper, parser):
     """Resolve an explicit directory path, fuzzy query/alias, or default directory."""
-    touched = False
     if target:
         cand = Path(target).expanduser()
         if cand.is_dir():
@@ -355,7 +359,7 @@ def resolve_target(target, paper, parser):
         else:
             wp = shutil.which('workspace-project')
             if wp:
-                res = subprocess.run([wp, 'resolve', target, '--touch', '--json'],
+                res = subprocess.run([wp, 'resolve', target, '--json'],
                                      capture_output=True, text=True)
                 if res.returncode == 0:
                     try:
@@ -367,7 +371,6 @@ def resolve_target(target, paper, parser):
                             fail(f"Matched project path does not exist: {directory}",
                                  hint='update its path in project-registry.yaml', code=1)
                         print(f"Matched {info['name']} ({directory})")
-                        touched = True
                     except (ValueError, KeyError, TypeError) as e:
                         fail(f"Cannot read workspace-project's answer: {e}", code=1)
                 elif res.returncode == 2:
@@ -393,16 +396,6 @@ def resolve_target(target, paper, parser):
             parser.error(f'Not inside a Git repository: {directory}')
         # Git adds one trailing newline. Preserve whitespace in the directory name.
         directory = Path(result.stdout.removesuffix('\n'))
-
-    if not touched:
-        wp = shutil.which('workspace-project')
-        if wp:
-            try:
-                subprocess.Popen([wp, 'touch', str(directory)],
-                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                 stderr=subprocess.DEVNULL, start_new_session=True)
-            except OSError:
-                pass
 
     return directory
 
@@ -460,6 +453,32 @@ def run(argv=None):
         fail('workspace-project is not installed.', hint='install agents-config (bootstrap.sh)', code=1)
 
     directory = resolve_target(args.directory, paper, parser)
+    # workspace-focus owns placement and recents for the whole operation, including
+    # library launchers that delegate through project-open. Never inherit this in Kitty.
+    args.managed = os.environ.pop('WORKSPACE_FOCUS_LAUNCH', '') == '1'
+    if args.managed:
+        args.editor = 'terminal'
+        args.no_post_open = True
+    delivery = {}
+    code = open_target(directory, args, parser, paper, mark, delivery)
+    if args.managed and not code:
+        # A successful Editor start can still leave the requested document unopened.
+        if paper or args.read:
+            delivery.setdefault('reader', 'No document available for Reader.')
+        print(json.dumps({'project_open': str(directory), 'reader_error': delivery.get('reader')}))
+        return int(bool(delivery.get('reader')))
+    if not code and not delivery.get('reader'):
+        wp = shutil.which('workspace-project')
+        if wp:
+            try:
+                subprocess.Popen([wp, 'touch', str(directory)], stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+            except OSError:
+                pass
+    return code
+
+
+def open_target(directory, args, parser, paper, mark, delivery):
     reading = None
     if args.read:
         if paper or args.no_reader or args.editor == 'vscode':
@@ -517,18 +536,28 @@ def run(argv=None):
         parser.error('root_tex must be a relative .tex path inside the project.')
     pdf = directory / 'output' / source.with_suffix('.pdf')
     def reader_for(identifier):
-        if reading:
-            from viewer import open_pdf
-            return open_pdf(reading, directory, identifier, focus=args.focus)
-        if paper and not args.no_reader and ((directory / source).is_file() or pdf.is_file()):
+        if reading or (paper and not args.no_reader and ((directory / source).is_file() or pdf.is_file())):
             try:
                 from viewer import open_pdf
-                # Opening a paper selects/reveals its manuscript. Reader's
-                # explicit focus flag is separate from background tab updates.
-                state = open_pdf(pdf, directory, identifier)
+                state = open_pdf(reading or pdf, directory, identifier,
+                                 focus=bool(reading and args.focus), native_only=args.managed)
+                if args.managed:
+                    if not isinstance(state, dict) or not state.get('ok'):
+                        raise ValueError('Reader did not confirm the requested document.')
+                    project = state.get('activeProject')
+                    if not isinstance(project, dict) or project.get('root') != str(directory):
+                        raise ValueError('Reader did not select the requested project.')
+                    index, tabs = state.get('active'), state.get('tabs')
+                    if not (isinstance(index, int) and isinstance(tabs, list) and 0 <= index < len(tabs)
+                            and isinstance(tabs[index], dict) and tabs[index].get('path') == str((reading or pdf).resolve())):
+                        raise ValueError('Reader did not select the requested document.')
+                delivery['reader'] = ''
                 mark('reader_ready')
                 return state
             except (OSError, ValueError, subprocess.SubprocessError) as error:
+                delivery['reader'] = str(error) or 'Reader failed.'
+                if reading and not args.managed:
+                    raise
                 print(f'Editor remains available; PDF reader: {error}', file=sys.stderr)
     independent = args.no_post_open or phased_open()
     def reader_and_place(identifier):

@@ -9,6 +9,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
 SOURCE = Path(__file__).resolve().parents[1]
 DOCUMENT = '\\documentclass{article}\\begin{document}%s\\end{document}\n'
@@ -182,6 +183,26 @@ class BuildWatcherTest(unittest.TestCase):
             if child.poll() is None:
                 child.kill()
                 child.wait(timeout=5)
+
+    def test_liveness_is_shared_only_within_one_sweep_and_process_generation(self):
+        sys.path.insert(0, str(self.lib))
+        import build_watcher
+        daemon = build_watcher.Daemon(None, None)
+        with patch.object(build_watcher, 'say'), patch.object(build_watcher, 'process_alive') as alive:
+            for name in ('one', 'two'):
+                root = self.root / name
+                root.mkdir()
+                project = daemon.projects[str(root)] = build_watcher.Project(root, self.lib)
+                project.clients.update(editor=[12, 'new'], reader=[31, 'reader'], stale=[12, 'old'])
+            alive.side_effect = lambda pid, start: start != 'old'
+            daemon.prune_clients()
+            self.assertEqual(alive.call_count, 3)
+            for project in daemon.projects.values():
+                self.assertEqual(set(project.clients), {'editor', 'reader'})
+            alive.side_effect = lambda pid, start: False
+            daemon.prune_clients()
+            self.assertEqual(alive.call_count, 5)
+            self.assertFalse(daemon.projects)
 
     @unittest.skipUnless(shutil.which('latexmk') and shutil.which('pdflatex'), 'TeX unavailable')
     def test_rewritten_runtime_reloads_without_losing_registrations(self):

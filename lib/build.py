@@ -2,6 +2,7 @@
 import argparse
 import collections
 from contextlib import ExitStack
+from functools import lru_cache
 import json
 import hashlib
 import fcntl
@@ -10,6 +11,7 @@ import re
 import time
 from pathlib import Path
 import shutil
+import stat
 import subprocess
 import sys
 from viewer import open_pdf
@@ -256,8 +258,9 @@ def dependencies(source, out):
     for path in (tex_environment.MANIFEST, source, '.latexmkrc', 'latexmkrc'):
         add_path(path)
     aux = auxiliary_directory(source)
-    is_main_overleaf = tex_environment.MANIFEST.exists() and source == Path(tex_environment.load().get('main', 'main.tex'))
-    jobname = 'output' if is_main_overleaf and tex_environment.load().get('jobname') == 'output' else source.stem
+    config = tex_environment.load() if manifest_stamp else {}
+    is_main_overleaf = source == Path(config.get('main', 'main.tex'))
+    jobname = 'output' if is_main_overleaf and config.get('jobname') == 'output' else source.stem
     recorder = aux / (jobname + '.fls')
     database = aux / (jobname + '.fdb_latexmk')
     # Capture before parsing: a concurrent compiler update must invalidate the
@@ -337,10 +340,12 @@ def compile_locked(command, out, live=False):
             previous = {}
         last_success = previous.get('last_success', pdf.stat().st_mtime if pdf.exists() and is_valid_pdf(old_pdf) else None)
         build_signature = previous.get('build_signature')
+        tex_config_sha256 = previous.get('tex_config_sha256')
+        config = None
         requested_signature = None
         def report(state, **extra):
             value = dict(state=state, source=str(source), pdf=str(pdf), updated=time.time(),
-                         last_success=last_success, build_signature=build_signature,
+                         last_success=last_success, build_signature=build_signature, tex_config_sha256=tex_config_sha256,
                          warning=overleaf_build.warning(source), **extra)
             pending = state_file.with_suffix('.json.tmp')
             pending.write_text(json.dumps(value))
@@ -348,11 +353,14 @@ def compile_locked(command, out, live=False):
         overleaf_build.refresh_async()
         report('building')
         active = list(command)
+        is_main_overleaf = False
         try:
-            env = tex_environment.build_environment()
-            active = list(command)
-            if env is not None:
+            # A background refresh can replace the manifest at any time. Use
+            # one snapshot for the binaries, flags, drift check and PDF identity.
+            env = None
+            if tex_environment.MANIFEST.exists():
                 config = tex_environment.load()
+                env = tex_environment.build_environment(config)
                 is_main_overleaf = source == Path(config.get('main', 'main.tex'))
                 if is_main_overleaf:
                     env = tex_environment.configure_job_environment(env, source, aux, config)
@@ -378,8 +386,8 @@ def compile_locked(command, out, live=False):
                 compiled_log = aux/'output.log'
                 if compiled_log.is_file():
                     shutil.copyfile(compiled_log, aux/(source.stem+'.log'))
-            if not status and not clean and tex_environment.MANIFEST.exists() and is_main_overleaf:
-                drift = tex_environment.differences(aux / (source.stem + '.log'), strict=False)
+            if not status and not clean and is_main_overleaf:
+                drift = tex_environment.differences(aux / (source.stem + '.log'), config, strict=False)
                 if drift:
                     print('Overleaf environment drift:\n'+'\n'.join(drift), file=sys.stderr)
                     status = 1
@@ -456,6 +464,7 @@ def compile_locked(command, out, live=False):
         else:
             last_success = pdf.stat().st_mtime if pdf.exists() else None
             build_signature = requested_signature
+            tex_config_sha256 = overleaf_build.config_digest(config) if config else None
             report('success')
         clean_output_clutter(Path.cwd())
         return status
@@ -470,26 +479,35 @@ def make_command(source, aux, clean=False):
     return command
 
 
+@lru_cache(maxsize=4096)
+def _declares_document(path, stamp):
+    """Cache only completed reads. A transient failure must be retried next scan."""
+    with path.open(encoding='utf-8', errors='replace') as f:
+        for line in f:
+            clean_line = re.sub(r'(?<!\\)(?:\\\\)*%.*$', '', line).strip()
+            if not clean_line:
+                continue
+            if re.search(r'\\(documentclass|documentstyle)\b', clean_line):
+                return True
+            if r'\begin{document}' in clean_line:
+                break
+    return False
+
+
 def is_root_document(path):
-    """Check if a .tex file declares \\documentclass or \\documentstyle (standalone document)."""
+    """Recheck identity on each scan, including replacements and in-place saves."""
     try:
-        with open(path, 'r', encoding='utf-8', errors='replace') as f:
-            for line in f:
-                clean_line = re.sub(r'(?<!\\)(?:\\\\)*%.*$', '', line).strip()
-                if not clean_line:
-                    continue
-                if re.search(r'\\(documentclass|documentstyle)\b', clean_line):
-                    return True
-                if r'\begin{document}' in clean_line:
-                    break
+        path = Path(path).absolute()
+        info = path.stat()
+        stamp = (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+        return stat.S_ISREG(info.st_mode) and _declares_document(path, stamp)
     except OSError:
         return False
-    return False
 
 
 def find_project_roots(root):
     """Find all compilable LaTeX root documents inside the project."""
-    roots = []
+    roots = set()
     default_main = 'main.tex'
     if tex_environment.MANIFEST.exists():
         try:
@@ -498,7 +516,7 @@ def find_project_roots(root):
             pass
     main_path = root / default_main
     if main_path.is_file() and main_path.suffix == '.tex':
-        roots.append(Path(default_main))
+        roots.add(Path(default_main))
 
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = [d for d in dirnames if not d.startswith('.') and d not in ('output', 'tasks', 'references', 'tools')]
@@ -510,8 +528,8 @@ def find_project_roots(root):
             if rel_file in roots:
                 continue
             full_path = root / rel_file
-            if full_path.is_file() and is_root_document(full_path):
-                roots.append(rel_file)
+            if is_root_document(full_path):
+                roots.add(rel_file)
     return sorted(roots)
 
 

@@ -100,11 +100,11 @@ def send(record, path, line=0, column=1, *, action="open", end_line=0, top_line=
         if response.exists():
             result = response.read_text().strip()
             response.unlink()
-            if result == 'ok':
-                return {'ok': True}
-            if result.startswith('{'):
-                value = json.loads(result)
+            if result == 'ok' or result.startswith('{'):
+                value = {'ok': True} if result == 'ok' else json.loads(result)
                 if value.get('ok'):
+                    if action == 'show-project' and value.get('project') != path:
+                        raise ValueError('Editor did not confirm the requested project.')
                     return value
             raise ValueError(result or 'Editor rejected the request.')
         time.sleep(.005)

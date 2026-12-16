@@ -20,6 +20,7 @@ import tex_environment
 CACHE = Path('output/.overleaf')
 STATUS = CACHE/'status.json'
 INTERVAL = 300
+PENDING = 'Overleaf verification pending. Local preview is not yet verified against Overleaf.'
 _PROJECTS = {}
 
 
@@ -34,14 +35,11 @@ def write(path, value):
     path = Path(path); path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(path.name+f'.{os.getpid()}.tmp')
     temporary.write_text(json.dumps(value, indent=2)+'\n'); temporary.replace(path)
-    if path == STATUS:
-        main = main_source()
-        for folder in (Path('output/.latex')/main.parent, Path('output')/main.parent):
-            build_state = folder/(main.stem+'.build.json')
-            state = read(build_state)
-            if state and state.get('warning') != value.get('warning', ''):
-                write(build_state, dict(state, warning=value.get('warning', '')))
 
+
+def config_digest(config):
+    """The pinned build settings shared by the local preview and cloud verification."""
+    return hashlib.sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()
 
 
 def project_id():
@@ -60,13 +58,20 @@ def main_source():
 
 def warning(source=None):
     """Overleaf verifies only the root document; other sources never carry its warning."""
-    if not project_id() or (source is not None and Path(source) != main_source()):
+    project = project_id()
+    if not project:
+        return ''
+    main = main_source()
+    if source is not None and Path(source) != main:
         return ''
     state = read(STATUS)
+    target = state.get('main', str(main))
+    if state.get('project_id', project) != project or not isinstance(target, str) or Path(target) != main:
+        return PENDING
     if state.get('warning'):
         return state['warning']
     if not state.get('last_success'):
-        return 'Overleaf verification pending. Local preview is not yet verified against Overleaf.'
+        return PENDING
     if time.time()-state['last_success'] > 24*60*60:
         return 'Overleaf verification is stale. The local preview uses the last saved environment.'
     return ''
@@ -193,12 +198,13 @@ def _verify_snapshot(candidate):
         pages = tex_environment.compare_pdfs(temporary/'output'/main.parent/(main.stem+'.pdf'), root/CACHE/'output.pdf', 72)
         if pages:
             raise ValueError('Local and Overleaf rendered output differ on '+', '.join(pages)+'. Compare verification.pdf with output.pdf in the verification cache.')
-        return dict(dpi=72, source_sha256=source_digest(source), environment_sha256=hashlib.sha256(json.dumps(candidate['baseline'], sort_keys=True).encode()).hexdigest(), cloud_pdf_sha256=hashlib.sha256((root/CACHE/'output.pdf').read_bytes()).hexdigest(), verified_at=time.time())
+        return dict(dpi=72, source_sha256=source_digest(source), environment_sha256=config_digest(candidate['baseline']),
+                    cloud_pdf_sha256=hashlib.sha256((root/CACHE/'output.pdf').read_bytes()).hexdigest(), verified_at=time.time())
 
 
 def record_failure(code, message):
     previous = read(STATUS)
-    state = dict(previous, checked_at=time.time(), code=code,
+    state = dict(previous, main=str(main_source()), project_id=project_id(), checked_at=time.time(), code=code,
                  warning='Overleaf verification unavailable: '+message)
     write(STATUS, state)
     return state
@@ -242,29 +248,33 @@ def refresh(install=False, fresh=False, helper=None):
             # Loaded packages change with the manuscript; do not dirty a lockfile on every refresh.
             if previous and all(previous.get(k) == candidate.get(k) for k in ('main', 'compiler', 'overleaf_image', 'recipe', 'shell_escape')):
                 candidate = previous
+            old_status = read(STATUS)
+            proof = old_status.get('proof') or {}
+            identity = config_digest(candidate)
+            reusable = (previous == candidate and old_status.get('project_id') == project
+                        and old_status.get('tex_config_sha256', identity) == identity
+                        and proof.get('source_sha256') == source_digest(CACHE/'source.zip')
+                        and proof.get('environment_sha256') == config_digest(baseline)
+                        and proof.get('cloud_pdf_sha256') == hashlib.sha256((CACHE/'output.pdf').read_bytes()).hexdigest())
             if install:
                 from tex_install import main
                 main(recipe)
-                old_status = read(STATUS)
-                same_source = old_status.get('proof', {}).get('source_sha256') == source_digest(CACHE/'source.zip')
-                cloud_environment = hashlib.sha256(json.dumps(baseline, sort_keys=True).encode()).hexdigest()
-                same_pdf = old_status.get('proof', {}).get('cloud_pdf_sha256') == hashlib.sha256((CACHE/'output.pdf').read_bytes()).hexdigest()
-                same_environment = old_status.get('proof', {}).get('environment_sha256') == cloud_environment
-                proof = old_status.get('proof') if same_source and same_environment and same_pdf and previous == candidate else verify_snapshot(dict(candidate, baseline=baseline))
+                if not reusable:
+                    proof = verify_snapshot(dict(candidate, baseline=baseline))
                 # Publish the lock only after the new environment passes actual build parity.
                 if candidate != previous:
                     write(tex_environment.MANIFEST, candidate)
-            else:
-                proof = read(STATUS).get('proof')
             project_config = read('.paper/config.json')
             if project_config and project_config.get('root_tex') != metadata['main']:
                 write('.paper/config.json', dict(project_config, root_tex=metadata['main']))
             root = tex_environment.installation_root(recipe)
-            ready = bool(proof) and (root/'.paper-recipe.json').is_file() and (tex_environment.binaries_dir(root)/metadata['compiler']).is_file()
-            state = dict(version=1, project_id=project, checked_at=time.time(), last_success=time.time() if ready else read(STATUS).get('last_success'),
+            ready = ((install or reusable) and bool(proof) and (root/'.paper-recipe.json').is_file()
+                     and (tex_environment.binaries_dir(root)/metadata['compiler']).is_file())
+            state = dict(version=1, project_id=project, checked_at=time.time(), last_success=time.time() if ready else old_status.get('last_success'),
                          code='current' if ready else 'installation_pending', image=metadata['image'], compiler=metadata['compiler'],
                          main=metadata['main'], warning='' if ready else 'Overleaf environment captured; native toolchain restoration is pending.',
-                         transport='http', proof=proof if install else read(STATUS).get('proof'))
+                         transport='http', proof=proof,
+                         tex_config_sha256=identity if install or reusable else old_status.get('tex_config_sha256'))
             write(STATUS, state)
             return state
         except (OSError, ValueError, KeyError, zipfile.BadZipFile, EOFError, subprocess.SubprocessError, SystemExit) as error:
@@ -275,11 +285,24 @@ def refresh_async():
     """Bounded local scheduling only; HTTP/downloads never run on the editing path."""
     if os.environ.get('PAPER_OVERLEAF_AUTO') == '0' or os.environ.get('GITHUB_ACTIONS') == 'true' or not project_id():
         return
-    state = read(STATUS)
-    if time.time()-max(state.get('checked_at', 0), state.get('scheduled_at', 0)) < INTERVAL:
+    def recent(state):
+        return time.time()-max(state.get('checked_at', 0), state.get('scheduled_at', 0)) < INTERVAL
+    if recent(read(STATUS)):
         return
-    write(STATUS, dict(state, scheduled_at=time.time()))
+    # Serialize the scheduling mark with completed verification. Release the
+    # lock before spawning the worker, which takes the same nonblocking lock.
     CACHE.mkdir(parents=True, exist_ok=True)
+    with (CACHE/'refresh.lock').open('a') as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return
+        state = read(STATUS)
+        if recent(state):
+            return
+        if not state:
+            state = dict(main=str(main_source()), project_id=project_id(), warning=PENDING)
+        write(STATUS, dict(state, scheduled_at=time.time()))
     with (CACHE/'refresh.log').open('a') as output:
         subprocess.Popen([sys.executable, str(Path(__file__).resolve()), 'refresh', '--install'],
                          stdin=subprocess.DEVNULL, stdout=output, stderr=output, start_new_session=True)

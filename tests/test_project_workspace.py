@@ -199,6 +199,23 @@ class WorkspaceTest(unittest.TestCase):
                     EDITOR.run(['show-project', str(self.project), '--session', requested])
             send.assert_not_called()
 
+    def test_micro_must_confirm_the_requested_root_before_shell_switch(self):
+        micro = {'session': 'editor', 'endpoint': str(self.root)}
+        with patch.object(WORKSPACE, 'editor_record', return_value=self.record), \
+                patch.object(EDITOR, 'live', return_value=[micro]), \
+                patch.object(EDITOR.secrets, 'token_hex', return_value='request'), \
+                patch.object(WORKSPACE, 'activate', return_value={'ok': True}) as activate, \
+                contextlib.redirect_stdout(io.StringIO()):
+            reply = self.root / 'request.done'
+            for value in ('ok', '{"ok": true, "project": "/elsewhere"}'):
+                reply.write_text(value)
+                with self.assertRaisesRegex(ValueError, 'confirm'):
+                    EDITOR.run(['show-project', str(self.project), '--session', 'editor'])
+            activate.assert_not_called()
+            reply.write_text(json.dumps({'ok': True, 'project': str(self.project.resolve()), 'shown': 'tab'}))
+            self.assertEqual(EDITOR.run(['show-project', str(self.project), '--session', 'editor']), 0)
+            activate.assert_called_once_with(self.record, self.project.resolve())
+
     def test_terminal_toggle_retains_processes_and_restores_the_cached_split(self):
         tab = self.record['tabs'][0]
         tab.update(layout='fat', active_window=3, enabled_layouts=['fat:bias=74', 'stack'])

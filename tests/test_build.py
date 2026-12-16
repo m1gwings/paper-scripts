@@ -5,11 +5,61 @@ from pathlib import Path
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
 SCRIPT = Path(__file__).resolve().parents[1] / 'paper'
+
+
+class DiscoveryTest(unittest.TestCase):
+    def setUp(self):
+        sys.path.insert(0, str(SCRIPT.parent / 'lib'))
+        import build
+        self.build = build
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name).resolve()
+        self.addCleanup(os.chdir, Path.cwd())
+        os.chdir(self.root)
+
+    def test_warm_scan_rechecks_saved_replaced_and_removed_sources(self):
+        main, note = Path('main.tex'), Path('notes/idea.tex')
+        main.touch()
+        note.parent.mkdir()
+        document = r'\documentclass{article}'
+        fragment = '%' + document[1:]
+        note.write_text(fragment)
+        find = self.build.find_project_roots
+        self.assertEqual(find(self.root), [main])
+        with patch.object(Path, 'open', side_effect=AssertionError('reopened unchanged TeX')):
+            self.assertEqual(find(self.root), [main])
+        old = note.stat().st_mtime_ns
+        replacement = note.with_suffix('.tmp')
+        replacement.write_text(document)
+        os.utime(replacement, ns=(old, old))
+        replacement.replace(note)
+        self.assertEqual(find(self.root), [main, note])
+        note.write_text(fragment)
+        new = Path('letter.tex')
+        new.write_text(r'\documentstyle{letter}')
+        self.assertEqual(find(self.root), [new, main])
+        new.unlink()
+        self.assertEqual(find(self.root), [main])
+
+    def test_symlink_retarget_and_transient_read_failure(self):
+        Path('first').write_text('text')
+        Path('second').write_text(r'\documentclass{article}')
+        link = Path('alias.tex')
+        link.symlink_to('first')
+        self.assertFalse(self.build.is_root_document(link))
+        link.unlink()
+        link.symlink_to('second')
+        with patch.object(Path, 'open', side_effect=PermissionError()):
+            self.assertFalse(self.build.is_root_document(link))
+        self.assertTrue(self.build.is_root_document(link))
 
 
 @unittest.skipUnless(shutil.which('latexmk') and shutil.which('pdftotext'), 'TeX tools unavailable')

@@ -1,4 +1,6 @@
 """HTTP failures remain visible without breaking successful local compilation."""
+import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -8,9 +10,11 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+import zipfile
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'lib'))
 import overleaf_build as overleaf
 import tex_environment as tex
+import build
 SCRIPT=Path(__file__).resolve().parents[1]/'paper'
 PROJECT='a'*24
 
@@ -122,6 +126,92 @@ class OverleafBuildTest(unittest.TestCase):
         self.assertEqual(tex.MANIFEST.read_bytes(),original)
         self.assertEqual(state['last_success'],123)
         self.assertIn('route changed',state['warning'])
+
+    def test_verification_never_rewrites_compiler_state(self):
+        states = [Path('output/.latex/main.build.json'), Path('output/main.build.json')]
+        for path in states:
+            overleaf.write(path, dict(state='success', source='main.tex', last_success=123))
+        before = [(path.stat().st_ino, path.read_bytes()) for path in states]
+        overleaf.record_failure('unavailable', 'No HTTP session')
+        self.assertIn('No HTTP session', overleaf.warning())
+        self.assertEqual(before, [(path.stat().st_ino, path.read_bytes()) for path in states])
+        overleaf.write(overleaf.STATUS, dict(main='old.tex', warning='another document'))
+        self.assertIn('pending', overleaf.warning())
+
+    def test_scheduling_cannot_overwrite_a_running_refresh(self):
+        os.environ['PAPER_OVERLEAF_AUTO'] = '1'
+        overleaf.project_id()
+        overleaf.write(overleaf.STATUS, dict(checked_at=1, warning='previous warning'))
+        with patch.object(subprocess, 'Popen') as launch:
+            with (overleaf.CACHE/'refresh.lock').open('a') as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                overleaf.refresh_async()
+                self.assertNotIn('scheduled_at', overleaf.read(overleaf.STATUS))
+                launch.assert_not_called()
+            overleaf.refresh_async()
+            overleaf.refresh_async()
+            launch.assert_called_once()
+            self.assertEqual(overleaf.read(overleaf.STATUS)['warning'], 'previous warning')
+
+    def test_cloud_proof_and_local_build_share_pinned_settings(self):
+        # Exercise the compiler wrapper and atomic PDF/SyncTeX publication
+        # without requiring a network connection or a TeX installation.
+        root = self.root/'toolchain'
+        os.environ.update(PAPER_TEXLIVE_ROOT=str(root), PAPER_OVERLEAF_AUTO='0')
+        binaries = tex.binaries_dir(root)
+        binaries.mkdir(parents=True)
+        (root/'.paper-recipe.json').write_text('{}')
+        (binaries/'pdflatex').touch()
+        compiler = binaries/'latexmk'
+        compiler.write_text("""#!/bin/sh
+set -e
+cp output/.overleaf/output.log output/.latex/output.log
+cp output/.overleaf/output.pdf output/.latex/output.pdf
+echo map >output/.latex/output.synctex.gz
+""")
+        compiler.chmod(0o755)
+        os.environ['PATH'] = str(binaries) + os.pathsep + os.environ['PATH']
+        Path('main.tex').write_text('local draft')
+        capture = dict(project_id=PROJECT, status='success', compiler='pdflatex',
+                       main='main.tex', image='texlive-full:2025.1')
+        overleaf.write(overleaf.CACHE/'capture.json', capture)
+        pdf = b'%PDF-1.6' + b' ' * 100 + b'%%EOF'
+        (overleaf.CACHE/'output.pdf').write_bytes(pdf)
+        log = overleaf.CACHE/'output.log'
+        log.write_text('This is pdfTeX (preloaded format=pdflatex)\nLaTeX2e <2025-01-01>\n')
+        source = overleaf.CACHE/'source.zip'
+        with zipfile.ZipFile(source, 'w') as archive:
+            archive.writestr('main.tex', 'cloud manuscript')
+        proof = dict(source_sha256=overleaf.source_digest(source),
+                     environment_sha256=overleaf.config_digest(tex.environment(log)),
+                     cloud_pdf_sha256=hashlib.sha256(pdf).hexdigest())
+        recipe = overleaf.read(SCRIPT.parent/'lib/texlive_2025.json')
+        helper = self.helper('pass')
+        with patch.object(overleaf, 'recipe_for', return_value=recipe), patch('tex_install.main'), \
+                patch.object(overleaf, 'verify_snapshot', return_value=proof) as verify:
+            state = overleaf.refresh(install=True, helper=helper)
+            self.assertEqual(state['code'], 'current', state)
+            self.assertEqual(overleaf.refresh(install=True, helper=helper)['code'], 'current')
+            verify.assert_called_once()
+            result = subprocess.run([sys.executable, str(SCRIPT.parent/'lib/build.py'), 'build'],
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            with patch.object(tex, 'load', wraps=tex.load) as load:
+                cmd = build.make_command(Path('main.tex'), Path('output/.latex'))
+                self.assertEqual(build.compile_locked(cmd, Path('output')), 0)
+                load.assert_called_once_with()
+            compiled = overleaf.read('output/.latex/main.build.json')
+            self.assertEqual(compiled['state'], 'success')
+            self.assertEqual(compiled['tex_config_sha256'], state['tex_config_sha256'])
+            published = Path('output/main.pdf')
+            info = published.stat()
+            generation = Path('output/.latex/.synctex/main')/f'{info.st_mtime_ns}-{info.st_size}'
+            self.assertEqual((generation/'main.synctex.gz').read_text(), 'map\n')
+            (overleaf.CACHE/'output.pdf').write_bytes(b'changed cloud PDF')
+            self.assertEqual(overleaf.refresh(install=False, helper=helper)['code'], 'installation_pending')
+            self.assertEqual(published.read_bytes(), pdf)
+            self.assertEqual(overleaf.read('output/.latex/main.build.json'), compiled)
+
     def test_only_the_overleaf_root_carries_verification_warnings(self):
         (self.root/'.paper').mkdir();(self.root/'.paper/config.json').write_text(json.dumps({'root_tex':'paper.tex'}))
         self.assertIn('verification pending',overleaf.warning(Path('paper.tex')))
